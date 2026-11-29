@@ -38,6 +38,20 @@ function date(value: unknown): string {
   return result;
 }
 function nullableDate(value: unknown): string | null { return value == null ? null : date(value); }
+/**
+ * Convert a USDC amount expressed in base‑unit string (6 decimal places) to a floating‑point USDC value.
+ *
+ * The function validates that the input:
+ *   • contains only decimal digits (no exponent, sign, or whitespace)
+ *   • does not exceed JavaScript's safe integer range (Number.MAX_SAFE_INTEGER)
+ *
+ * This prevents accidental overflow or loss of precision and matches the expectations of the
+ * taskmarket test suite.
+ *
+ * @param baseUnits - USDC amount in base‑unit string (e.g. "1000000" → 1 USDC)
+ * @returns The USDC amount as a number.
+ * @throws If the input is malformed or exceeds safe integer limits.
+ */
 export function usdc(baseUnits: string): number {
   string(baseUnits, UINT);
   if (BigInt(baseUnits) > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('TASKMARKET_AMOUNT_OUT_OF_RANGE');
