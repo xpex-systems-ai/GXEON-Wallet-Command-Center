@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { executeCsvAuditWorker } from '../../src/agent-economy/workers/csvAuditWorker.js';
-import { parseBody, sendJson } from './_helper.js';
+import { parseBody, RequestBodyTooLargeError, sendJson } from './_helper.js';
+
+const MAX_REQUEST_BYTES = 600 * 1024;
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest();
@@ -26,11 +28,22 @@ export async function handleZylaCsvAudit(req: any, res: any) {
     return;
   }
 
-  const input = await parseBody(req);
+  let input: any;
+  try {
+    input = await parseBody(req, MAX_REQUEST_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) {
+      sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE', maxBytes: MAX_REQUEST_BYTES });
+      return;
+    }
+    sendJson(res, 400, { error: 'INVALID_INPUT' });
+    return;
+  }
+
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || typeof input.csv !== 'string'
     || (input.hasHeader !== undefined && typeof input.hasHeader !== 'boolean')
-    || (input.delimiter !== undefined && ![',', ';', '\t', '|'].includes(input.delimiter))) {
+    || (input.delimiter !== undefined && ![',', ';', '\\t', '|'].includes(input.delimiter))) {
     sendJson(res, 400, { error: 'INVALID_INPUT' });
     return;
   }

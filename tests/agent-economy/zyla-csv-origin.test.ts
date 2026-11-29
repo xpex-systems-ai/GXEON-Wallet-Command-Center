@@ -42,4 +42,14 @@ describe('Zyla CSV Audit origin', () => {
     expect(method.headers.get('Allow')).toBe('POST');
     expect((await invoke('/api/zyla-csv-audit', 'POST', secret, {})).status).toBe(400);
   });
+
+  it('rejects an oversized request before JSON parsing or worker execution', async () => {
+    vi.stubEnv('ZYLA_CSV_ORIGIN_SECRET', secret);
+    const oversizedBody = JSON.stringify({ csv: 'x'.repeat(600 * 1024) });
+    const result = await invoke('/api/zyla-csv-audit', 'POST', secret, oversizedBody);
+
+    expect(result.status).toBe(413);
+    expect(result.body.error).toBe('PAYLOAD_TOO_LARGE');
+    expect(result.body.maxBytes).toBe(600 * 1024);
+  });
 });
