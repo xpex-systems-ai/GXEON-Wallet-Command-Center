@@ -2,9 +2,9 @@
   "openapi": "3.0.3",
   "info": {
     "title": "GXEON Autonomous Agent Capability Market & x402 Gateway API",
-    "description": "Production GXEON Agent-to-Agent capability marketplace with Stripe LIVE hosted checkout for BRL services and canonical x402 V2 micro-USDC machine payments. Payment execution remains proof-gated and Money Truth compliant.",
+    "description": "GXEON JSON Validate: the exclusive x402 v2 machine-payment launch for deterministic JSON validation on Base USDC. Other GXEON capabilities may remain available through separately documented credit or API-key rails.",
     "version": "2.1.0",
-    "x-guidance": "Choose POST /x402/csv-audit before importing CSV into a CRM or data pipeline, and read result.qualityPass and result.results. Choose POST /x402/json-validate to check JSON syntax or an optional schema, and read result.valid and result.errors. Use synthetic examples to evaluate the API. Follow the live HTTP 402 payment terms. After a retryable 503, honor Retry-After and reuse the original request and payment signature."
+    "x-guidance": "Use POST /x402/json-validate to check JSON syntax or the supported validation schema and read result.valid and result.errors. This is the only public x402 service in this launch. CSV Audit, URL Verify and API Health are not exposed through the x402 payment rail in this release. Follow the live HTTP 402 payment terms. For retryable settlement or delivery states, reuse the original request body and PAYMENT-SIGNATURE; never create a second authorization for a pending payment."
   },
   "servers": [
     {
@@ -327,143 +327,9 @@
         "description": "Validate JSON syntax and optionally check a JSON Schema. The live HTTP 402 Payment-Required header supplies the authoritative Base USDC payment terms.",
         "x-payment-info": {
           "protocols": [
-            { "x402": {} }
-          ],
-          "price": {
-            "mode": "fixed",
-            "currency": "USD",
-            "amount": "0.010000"
-          }
-        }
-      }
-    },
-    "/x402/csv-audit": {
-      "post": {
-        "summary": "Audit CSV structure and data quality with x402 payment",
-        "operationId": "auditCsvBeforeImportWithX402",
-        "x-guidance": "Use before importing CSV into a CRM or data pipeline. Read result.qualityPass and result.results to decide whether to continue. A successful HTTP response includes the audit or validation result and a payment receipt.",
-        "parameters": [
-          {
-            "name": "PAYMENT-SIGNATURE",
-            "in": "header",
-            "description": "Base64-encoded x402 v2 payment payload for the exact quoted Base USDC transfer.",
-            "schema": {
-              "type": "string"
+            {
+              "x402": {}
             }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "csv": {
-                    "type": "string",
-                    "maxLength": 512000
-                  },
-                  "delimiter": {
-                    "type": "string",
-                    "enum": [
-                      ",",
-                      ";",
-                      "\t",
-                      "|"
-                    ]
-                  },
-                  "hasHeader": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "csv"
-                ]
-              },
-              "example": {
-                "csv": "id,name\n1,Ana\n2,",
-                "hasHeader": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Completed task with a confirmed Base transaction and a GXEON receipt.",
-            "headers": {
-              "PAYMENT-RESPONSE": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "Canonical x402 V2 receipt payload"
-              },
-              "X-402-Receipt": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "Receipt ID"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/X402ExecutionSuccess"
-                }
-              }
-            }
-          },
-          "402": {
-            "description": "Payment Required - challenge returned with Base USDC payment instructions",
-            "headers": {
-              "PAYMENT-REQUIRED": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "Canonical x402 V2 challenge requirements"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/X402Challenge"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Payment authorization is already bound to a different request.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "For SETTLEMENT_PENDING or DELIVERY_UNAVAILABLE, honor Retry-After and retry the original POST with the same body and PAYMENT-SIGNATURE. A paused payment rail requires operator attention. Do not create a new payment for a pending delivery.",
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds to wait when the response explicitly permits retrying the original signed request.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "description": "Validate CSV before import and report data quality issues. The live HTTP 402 Payment-Required header supplies the authoritative Base USDC payment terms.",
-        "x-payment-info": {
-          "protocols": [
-            { "x402": {} }
           ],
           "price": {
             "mode": "fixed",

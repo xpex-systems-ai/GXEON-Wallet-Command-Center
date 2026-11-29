@@ -25,6 +25,7 @@ import { BoTTubeIntegrationGuide } from './pages/BoTTubeIntegrationGuide';
 import { AgentFiOS } from './pages/AgentFiOS';
 import { IntegrationsPanel } from './features/integrations/IntegrationsPanel';
 import { RevenueOperations } from './features/revenue-operations/RevenueOperations';
+import { JsonValidateStudio } from './pages/JsonValidateStudio';
 
 import {
   WalletItem,
@@ -272,6 +273,9 @@ export function App() {
 
   // Public Commercial Pages Route Check (accessible without operator authentication)
   const currentPath = window.location.pathname.toLowerCase().replace(/\/$/, '');
+  if (currentPath === '/json-validate') {
+    return <JsonValidateStudio />;
+  }
   if (currentPath === '/fix') {
     return <QuickFixLanding />;
   }

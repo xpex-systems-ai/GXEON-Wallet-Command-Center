@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getTransactionReceipt: vi.fn(),
   getBlock: vi.fn(),
   facilitator: vi.fn(),
+  jsonWorker: vi.fn(),
 }));
 
 vi.mock('viem', async (importOriginal) => ({
@@ -25,6 +26,17 @@ vi.mock('../../src/agent-economy/x402/payaiClient.js', () => ({
   callPayAIFacilitator: mocks.facilitator,
 }));
 
+vi.mock('../../src/agent-economy/workers/jsonValidateWorker.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/agent-economy/workers/jsonValidateWorker.js')>();
+  return {
+    ...actual,
+    executeJsonValidateWorker: (...args: Parameters<typeof actual.executeJsonValidateWorker>) => {
+      mocks.jsonWorker(...args);
+      return actual.executeJsonValidateWorker(...args);
+    },
+  };
+});
+
 const payTo = ('0x' + '22'.repeat(20)) as Hex;
 const payer = ('0x' + '33'.repeat(20)) as Hex;
 const nonce = ('0x' + '44'.repeat(32)) as Hex;
@@ -36,6 +48,7 @@ const origin = 'https://example.com';
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.jsonWorker.mockClear();
   resetAgentEconomyStoreForTesting();
   mocks.getChainId.mockResolvedValue(8453);
   mocks.getBlockNumber.mockResolvedValue(41n);
@@ -55,7 +68,6 @@ afterEach(() => {
 describe('x402 recovery after delayed Base finality', () => {
   it.each([
     { serviceId: 'gxeon_json_validate_v1', path: '/x402/json-validate' },
-    { serviceId: 'gxeon_csv_audit_v1', path: '/x402/csv-audit' },
   ])('returns the original result and receipt once for $serviceId', async ({ serviceId, path }) => {
     const store = getAgentEconomyStore();
     const resourceUrl = origin + path;
@@ -86,6 +98,7 @@ describe('x402 recovery after delayed Base finality', () => {
     const headers = { 'PAYMENT-SIGNATURE': signature };
     const retry = () => handleX402CapabilityExecution({ ...request, headers });
     const pending = await retry();
+    expect(mocks.jsonWorker).not.toHaveBeenCalled();
     expect(pending.statusCode).toBe(503);
     expect(pending.headers['Retry-After']).toBe('30');
     expect(pending.body).toMatchObject({
@@ -119,6 +132,7 @@ describe('x402 recovery after delayed Base finality', () => {
 
     vi.spyOn(Date, 'now').mockReturnValue((now + 120) * 1000);
     expect((await retry()).body).toMatchObject({ error: 'SETTLEMENT_PENDING' });
+    expect(mocks.jsonWorker).not.toHaveBeenCalled();
     expect(await store.listMachineRevenue()).toHaveLength(0);
 
     mocks.getBlock.mockRejectedValueOnce(new Error('Base RPC timed out'));
@@ -128,6 +142,7 @@ describe('x402 recovery after delayed Base finality', () => {
 
     const [delivered, concurrentRetry] = await Promise.all([retry(), retry()]);
     expect(delivered.statusCode).toBe(200);
+    expect(mocks.jsonWorker).toHaveBeenCalled();
     expect(concurrentRetry).toEqual(delivered);
     expect(delivered.body).toMatchObject({
       ...expected.output.example,

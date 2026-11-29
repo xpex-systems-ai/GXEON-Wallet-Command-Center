@@ -111,25 +111,39 @@ export async function handleX402CapabilityExecution(options: {
     return response(402, challenge, { 'PAYMENT-REQUIRED': encoded });
   }
 
-  let result: ReturnType<typeof executeCsvAuditWorker> | ReturnType<typeof executeJsonValidateWorker>;
+  let data: Record<string, unknown>;
   let inputHash: string;
   try {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected a JSON object.');
-    const data = input as Record<string, unknown>;
+    data = input as Record<string, unknown>;
     const serialized = JSON.stringify(data);
-    if (Buffer.byteLength(serialized, 'utf8') > 2_100_000) throw new Error('Request exceeds the maximum supported size.');
-    inputHash = createHash('sha256').update(serialized).digest('hex');
-    if (serviceId === 'gxeon_csv_audit_v1') {
-      result = executeCsvAuditWorker(data as unknown as CsvAuditInput);
-    } else {
-      if (!Object.prototype.hasOwnProperty.call(data, 'payload') && typeof data.rawJson !== 'string') {
-        throw new Error('Provide the JSON to validate in the payload field.');
-      }
-      result = executeJsonValidateWorker({
-        payload: typeof data.rawJson === 'string' ? data.rawJson : data.payload,
-        schema: data.schema as JsonValidateInput['schema'],
-      });
+    if (Buffer.byteLength(serialized, 'utf8') > 256 * 1024) throw new Error('Request exceeds the 256 KiB limit.');
+    if (!Object.prototype.hasOwnProperty.call(data, 'payload') && typeof data.rawJson !== 'string') {
+      throw new Error('Provide the JSON to validate in the payload field.');
     }
+    if (data.schema !== undefined) {
+      if (!data.schema || typeof data.schema !== 'object' || Array.isArray(data.schema)) {
+        throw new Error('Schema must be a JSON object.');
+      }
+      const schema = data.schema as Record<string, unknown>;
+      if (schema.required !== undefined &&
+          (!Array.isArray(schema.required) || !schema.required.every(field => typeof field === 'string'))) {
+        throw new Error('Schema required must be an array of strings.');
+      }
+      if (schema.properties !== undefined) {
+        if (!schema.properties || typeof schema.properties !== 'object' || Array.isArray(schema.properties)) {
+          throw new Error('Schema properties must be an object.');
+        }
+        for (const definition of Object.values(schema.properties as Record<string, unknown>)) {
+          if (!definition || typeof definition !== 'object' || Array.isArray(definition) ||
+              ((definition as Record<string, unknown>).type !== undefined &&
+               typeof (definition as Record<string, unknown>).type !== 'string')) {
+            throw new Error('Each schema property must be an object with an optional string type.');
+          }
+        }
+      }
+    }
+    inputHash = createHash('sha256').update(serialized).digest('hex');
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'Invalid capability input.';
     return response(400, { error: 'INVALID_INPUT', message });
@@ -149,6 +163,22 @@ export async function handleX402CapabilityExecution(options: {
   if (paymentResult.kind === 'invalid') {
     await store.recordSecurityEvent('invalidPaymentsBlocked');
     return response(402, { error: 'PAYMENT_VERIFICATION_FAILED', message: paymentResult.message });
+  }
+
+  let result: ReturnType<typeof executeCsvAuditWorker> | ReturnType<typeof executeJsonValidateWorker>;
+  try {
+    if (serviceId === 'gxeon_csv_audit_v1') {
+      result = executeCsvAuditWorker(data as unknown as CsvAuditInput);
+    } else {
+      result = executeJsonValidateWorker({
+        payload: typeof data.rawJson === 'string' ? data.rawJson : data.payload,
+        schema: data.schema as JsonValidateInput['schema'],
+      });
+    }
+  } catch {
+    // Payment is already confirmed. Keep the authorization/transaction recoverable
+    // and let the buyer retry the exact same request and signature for delivery.
+    return retryDelivery('DELIVERY_UNAVAILABLE', 'Payment is confirmed; retry the original request and payment signature.', '5');
   }
 
   const { settlementId, txHash, blockNumber } = paymentResult.proof;
