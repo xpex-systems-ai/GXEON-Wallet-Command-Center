@@ -70,6 +70,8 @@ export interface X402PaymentIntent {
   requestHash: string;
   firstBlock: string;
   txHash?: string;
+  state?: 'RESERVED' | 'VERIFYING' | 'SUBMITTING' | 'SUBMITTED';
+  leaseUntil?: string;
 }
 
 export interface X402SettlementVerification {

@@ -48,6 +48,7 @@ interface X402Delivery {
   revenue: MachineRevenueRecord;
   job: Job;
   result: JobResult;
+  outbox: OutboxJob;
 }
 
 function nextMachineCustomer(revenue: MachineRevenueRecord, existing?: MachineCustomerRecord) {
@@ -135,6 +136,8 @@ export interface IAgentEconomyStore {
   getX402Settlement(txHash: string): Promise<X402SettlementRecord | null>;
   getX402PaymentIntent(id: string): Promise<X402PaymentIntent | null>;
   reserveX402PaymentIntent(intent: X402PaymentIntent): Promise<{ created: boolean; record: X402PaymentIntent }>;
+  claimX402PaymentIntent(id: string, leaseDurationMs: number): Promise<boolean>;
+  markX402PaymentIntentSubmitting(id: string): Promise<boolean>;
   setX402PaymentTransaction(id: string, txHash: string): Promise<void>;
   commitX402Delivery(delivery: X402Delivery): Promise<boolean>;
   saveX402Receipt(receipt: X402Receipt): Promise<void>;
@@ -456,13 +459,34 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
     return { created: true, record: intent };
   }
 
+  async claimX402PaymentIntent(id: string, leaseDurationMs: number): Promise<boolean> {
+    const existing = this.x402PaymentIntents.get(id);
+    const now = Date.now();
+    if (!existing || existing.txHash || existing.state === 'SUBMITTING' || existing.state === 'SUBMITTED' ||
+        (existing.leaseUntil && Date.parse(existing.leaseUntil) > now)) return false;
+    this.x402PaymentIntents.set(id, {
+      ...existing,
+      state: 'VERIFYING',
+      leaseUntil: new Date(now + leaseDurationMs).toISOString(),
+    });
+    return true;
+  }
+
+  async markX402PaymentIntentSubmitting(id: string): Promise<boolean> {
+    const existing = this.x402PaymentIntents.get(id);
+    if (!existing || existing.state !== 'VERIFYING' ||
+        !existing.leaseUntil || Date.parse(existing.leaseUntil) <= Date.now()) return false;
+    this.x402PaymentIntents.set(id, { ...existing, state: 'SUBMITTING', leaseUntil: undefined });
+    return true;
+  }
+
   async setX402PaymentTransaction(id: string, txHash: string): Promise<void> {
     const existing = this.x402PaymentIntents.get(id);
     if (!existing) throw new Error('Missing x402 payment intent');
-    this.x402PaymentIntents.set(id, { ...existing, txHash });
+    this.x402PaymentIntents.set(id, { ...existing, txHash, state: 'SUBMITTED', leaseUntil: undefined });
   }
 
-  async commitX402Delivery({ settlement, receipt, revenue, job, result }: X402Delivery) {
+  async commitX402Delivery({ settlement, receipt, revenue, job, result, outbox }: X402Delivery) {
     const txHash = settlement.txHash.toLowerCase();
     if (this.x402Settlements.has(txHash)) return false;
     const payer = revenue.buyer.toLowerCase();
@@ -471,6 +495,7 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
     this.machineRevenue.set(revenue.revenueId, revenue);
     this.jobs.set(job.jobId, job);
     this.jobResults.set(job.jobId, result);
+    this.outbox.set(outbox.outboxId, { ...outbox });
     this.machineCustomers.set(payer, nextMachineCustomer(revenue, this.machineCustomers.get(payer)));
     return true;
   }
@@ -805,7 +830,9 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
   }
 
   async listPendingOutbox(): Promise<OutboxJob[]> {
-    return [];
+    return (await this.client.listStrict<OutboxJob>('outbox_jobs'))
+      .map(doc => doc.data)
+      .filter(item => item.status === 'PENDING');
   }
 
   async updateOutboxStatus(outboxId: string, status: OutboxJob['status']): Promise<void> {
@@ -884,11 +911,32 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
     return { created: result.created, record: result.document.data };
   }
 
-  async setX402PaymentTransaction(id: string, txHash: string): Promise<void> {
-    await this.client.set('x402_payment_intents', id, { txHash });
+  async claimX402PaymentIntent(id: string, leaseDurationMs: number): Promise<boolean> {
+    const doc = await this.client.get<X402PaymentIntent>('x402_payment_intents', id);
+    const now = Date.now();
+    if (!doc?.updateTime || doc.data.txHash || doc.data.state === 'SUBMITTING' || doc.data.state === 'SUBMITTED' ||
+        (doc.data.leaseUntil && Date.parse(doc.data.leaseUntil) > now)) return false;
+    const next = { ...doc.data, state: 'VERIFYING' as const, leaseUntil: new Date(now + leaseDurationMs).toISOString() };
+    return (await this.client.conditionalCommit([
+      this.client.makeUpdateWrite('x402_payment_intents', id, next, { updateTime: doc.updateTime }),
+    ])) === 'COMMITTED';
   }
 
-  async commitX402Delivery({ settlement, receipt, revenue, job, result }: X402Delivery) {
+  async markX402PaymentIntentSubmitting(id: string): Promise<boolean> {
+    const doc = await this.client.get<X402PaymentIntent>('x402_payment_intents', id);
+    if (!doc?.updateTime || doc.data.state !== 'VERIFYING' ||
+        !doc.data.leaseUntil || Date.parse(doc.data.leaseUntil) <= Date.now()) return false;
+    const next = { ...doc.data, state: 'SUBMITTING' as const, leaseUntil: null };
+    return (await this.client.conditionalCommit([
+      this.client.makeUpdateWrite('x402_payment_intents', id, next, { updateTime: doc.updateTime }),
+    ])) === 'COMMITTED';
+  }
+
+  async setX402PaymentTransaction(id: string, txHash: string): Promise<void> {
+    await this.client.set('x402_payment_intents', id, { txHash, state: 'SUBMITTED', leaseUntil: null });
+  }
+
+  async commitX402Delivery({ settlement, receipt, revenue, job, result, outbox }: X402Delivery) {
     const txHash = settlement.txHash.toLowerCase();
     const payer = revenue.buyer.toLowerCase();
     const writes = [
@@ -897,6 +945,7 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
       this.client.makeUpdateWrite('machine_revenue', revenue.revenueId, { ...revenue }, { exists: false }),
       this.client.makeUpdateWrite('jobs', job.jobId, { ...job }),
       this.client.makeUpdateWrite('job_results', job.jobId, { ...result }),
+      this.client.makeUpdateWrite('outbox_jobs', outbox.outboxId, { ...outbox }, { exists: false }),
     ];
     for (let attempt = 0; attempt < 4; attempt++) {
       const customer = await this.client.get<MachineCustomerRecord>('machine_customers', payer);

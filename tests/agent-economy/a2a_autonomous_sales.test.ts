@@ -524,7 +524,7 @@ describe('GXEON-GLOBAL-MACHINE-REVENUE-001 Autonomous Machine-to-Machine Sales T
       const { confirm, fetch } = mockSettlement({ status: 'pending', lostResponse: true });
       const request = await paidRequest('gxeon_json_validate_v1', { payload: { service: 'GXEON' } });
       const pending = await handleX402CapabilityExecution(request);
-      expect(pending.statusCode).toBe(503);
+      expect(pending.statusCode).toBe(202);
       expect(pending.body).toMatchObject({ error: 'SETTLEMENT_PENDING' });
       expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(0);
 
@@ -540,7 +540,7 @@ describe('GXEON-GLOBAL-MACHINE-REVENUE-001 Autonomous Machine-to-Machine Sales T
       const original = await paidRequest();
 
       const pending = await handleX402CapabilityExecution(original);
-      expect(pending.statusCode).toBe(503);
+      expect(pending.statusCode).toBe(202);
       expect(pending.headers['Retry-After']).toBe('30');
       expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(0);
 
@@ -554,7 +554,7 @@ describe('GXEON-GLOBAL-MACHINE-REVENUE-001 Autonomous Machine-to-Machine Sales T
     it('does not credit the authorization when the facilitator returns a hash without a Base receipt', async () => {
       mockSettlement({ status: 'pending' });
       const result = await handleX402CapabilityExecution(await paidRequest());
-      expect(result.statusCode).toBe(503);
+      expect(result.statusCode).toBe(202);
       expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(0);
     });
 

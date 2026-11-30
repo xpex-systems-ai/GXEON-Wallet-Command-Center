@@ -47,8 +47,13 @@ function deliveryResponse(receipt: X402Receipt, result: unknown) {
   });
 }
 
-function retryDelivery(error: string, message: string, retryAfter: string): X402HandlerResult {
-  return response(503, {
+function retryDelivery(
+  error: string,
+  message: string,
+  retryAfter: string,
+  statusCode: 202 | 503 = 503,
+): X402HandlerResult {
+  return response(statusCode, {
     error,
     message,
     retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
@@ -153,7 +158,7 @@ export async function handleX402CapabilityExecution(options: {
   // Discovery metadata can change after a payment intent has been reserved.
   const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
   if (paymentResult.kind === 'pending') {
-    return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');
+    return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30', 202);
   }
   if (paymentResult.kind === 'delivered') return replayDelivery(store, paymentResult.settlement);
   if (paymentResult.kind === 'conflict') {
@@ -211,6 +216,32 @@ export async function handleX402CapabilityExecution(options: {
     result: {
       jobId, serviceId, state: 'COMPLETED', summary: { total: 1, healthy: passed ? 1 : 0, failed: passed ? 0 : 1 },
       results: [result], completedAt: now,
+    },
+    outbox: {
+      outboxId: 'x402_' + settlementId,
+      jobId,
+      status: 'PENDING',
+      attemptCount: 0,
+      createdAt: now,
+      eventType: 'x402.payment.delivered',
+      source: 'gxeon-json-validate',
+      payload: {
+        rail: 'x402',
+        asset: 'USDC',
+        network: X402_BASE_NETWORK,
+        settlementId,
+        txHash,
+        payer,
+        recipient: readiness.payTo,
+        amountAtomic,
+        amountUsdc,
+        serviceId,
+        jobId,
+        receiptId: receipt.receiptId,
+        resultHash: receipt.resultHash,
+        evidenceHash: receipt.evidenceHash,
+        occurredAt: now,
+      },
     },
   });
   if (committed) return deliveryResponse(receipt, result);

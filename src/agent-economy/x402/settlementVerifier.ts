@@ -66,8 +66,24 @@ export async function verifyX402Settlement(
 ): Promise<PaymentResult> {
   const store = getAgentEconomyStore();
   const { authorization: auth } = payment.payload;
-  const settlementId = createHash('sha256').update(auth.from + ':' + auth.nonce).digest('hex');
+  const compositeSettlementId = createHash('sha256').update([
+    payment.accepted.network.toLowerCase(),
+    payment.accepted.asset.toLowerCase(),
+    auth.from.toLowerCase(),
+    payment.accepted.payTo.toLowerCase(),
+    auth.nonce.toLowerCase(),
+  ].join(':')).digest('hex');
+  const legacySettlementId = createHash('sha256').update(auth.from + ':' + auth.nonce).digest('hex');
+  let settlementId = compositeSettlementId;
   let intent = await store.getX402PaymentIntent(settlementId);
+  // Preserve pending authorizations created by the previous payer:nonce key.
+  if (!intent && legacySettlementId !== compositeSettlementId) {
+    const legacyIntent = await store.getX402PaymentIntent(legacySettlementId);
+    if (legacyIntent) {
+      settlementId = legacySettlementId;
+      intent = legacyIntent;
+    }
+  }
   if (intent && intent.requestHash !== requestHash) return { kind: 'conflict' };
   if (intent?.txHash) {
     const settlement = await store.getX402Settlement(intent.txHash);
@@ -80,51 +96,66 @@ export async function verifyX402Settlement(
     chain: base,
     transport: http(process.env.BASE_RPC_URL || base.rpcUrls.default.http[0], { timeout: 4500, retryCount: 0 }),
   });
-  const chainId = await client.getChainId().catch((error: unknown) => {
-    if (!intent) throw error;
-    return null;
-  });
+  const chainId = await client.getChainId().catch(() => null);
   if (chainId === null) return { kind: 'pending' };
   if (chainId !== base.id) throw new Error('Base RPC returned an unexpected chain');
+
   if (!intent) {
     const now = Math.floor(Date.now() / 1000);
     if (Number(auth.validBefore) <= now || Number(auth.validAfter) > now ||
         Number(auth.validBefore) > now + payment.accepted.maxTimeoutSeconds + 30) {
       return { kind: 'invalid', message: 'Payment authorization expiry does not match the quoted terms.' };
     }
-
-    const verified = await callPayAIFacilitator('verify', payment);
-    if (verified?.isValid !== true || (verified.payer && !sameAddress(verified.payer, auth.from))) {
-      return { kind: 'invalid', message: 'The facilitator did not verify the authorization.' };
-    }
-
-    const firstBlock = await client.getBlockNumber();
+    const firstBlock = await client.getBlockNumber().catch(() => null);
+    if (firstBlock === null) return { kind: 'pending' };
     const reservation = await store.reserveX402PaymentIntent({
       id: settlementId,
       requestHash,
       firstBlock: String(firstBlock),
+      state: 'RESERVED',
     });
     intent = reservation.record;
+  }
+  if (intent.requestHash !== requestHash) return { kind: 'conflict' };
 
-    if (intent.requestHash !== requestHash) return { kind: 'conflict' };
-    if (reservation.created) {
+  let txHash = intent.txHash as Hex | undefined;
+  if (!txHash) {
+    // The reservation is durable before any facilitator request. A short CAS lease
+    // ensures only one concurrent request can verify and begin settlement.
+    const claimed = await store.claimX402PaymentIntent(settlementId, 15_000);
+    if (claimed) {
+      let verified: Awaited<ReturnType<typeof callPayAIFacilitator>>;
+      try {
+        verified = await callPayAIFacilitator('verify', payment);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'PayAI did not authorize the request.') throw error;
+        return { kind: 'pending' };
+      }
+      if (verified?.isValid !== true || (verified.payer && !sameAddress(verified.payer, auth.from))) {
+        return { kind: 'invalid', message: 'The facilitator did not verify the authorization.' };
+      }
+
+      // Mark SUBMITTING before the external call. If the process crashes after this
+      // point, retries only search Base for the authorization; they never settle twice.
+      const maySubmit = await store.markX402PaymentIntentSubmitting(settlementId);
+      if (!maySubmit) return { kind: 'pending' };
+
       const submitted = await callPayAIFacilitator('settle', payment).catch(() => null);
       if (submitted?.network === payment.accepted.network &&
           typeof submitted.transaction === 'string' && hashPattern.test(submitted.transaction)) {
-        const txHash = submitted.transaction.toLowerCase();
-        intent = { ...intent, txHash };
+        txHash = submitted.transaction.toLowerCase() as Hex;
         await store.setX402PaymentTransaction(settlementId, txHash);
+        intent = { ...intent, txHash, state: 'SUBMITTED' };
       }
     }
   }
 
-  const asset = payment.accepted.asset as Address;
-  const payer = auth.from as Address;
-  const nonce = auth.nonce as Hex;
-  let txHash = intent.txHash as Hex | undefined;
   if (!txHash) {
-    // An interrupted facilitator call may already have broadcast the transfer.
-    // Locate that authorization's transaction, without asking the buyer to pay again.
+    // A timed-out facilitator request may already have broadcast. Search by the
+    // exact EIP-3009 authorization before returning pending; never ask for payment again.
+    const asset = payment.accepted.asset as Address;
+    const payer = auth.from as Address;
+    const nonce = auth.nonce as Hex;
     const firstBlock = BigInt(intent.firstBlock);
     const tip = await client.getBlockNumber().catch(() => null);
     if (tip === null || tip < firstBlock) return { kind: 'pending' };
@@ -146,6 +177,7 @@ export async function verifyX402Settlement(
     await store.setX402PaymentTransaction(settlementId, txHash);
   }
 
+  const asset = payment.accepted.asset as Address;
   const receipt = await client.getTransactionReceipt({ hash: txHash }).catch(() => null);
   if (!receipt) return { kind: 'pending' };
   if (receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== txHash.toLowerCase() ||
