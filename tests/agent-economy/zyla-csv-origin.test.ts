@@ -43,6 +43,19 @@ describe('Zyla CSV Audit origin', () => {
     expect((await invoke('/api/zyla-csv-audit', 'POST', secret, {})).status).toBe(400);
   });
 
+  it('enforces a shared per-origin quota and returns Retry-After after 60 requests', async () => {
+    const quotaSecret = 'synthetic-independent-origin-key-for-quota-test';
+    vi.stubEnv('ZYLA_CSV_ORIGIN_SECRET', quotaSecret);
+    for (let i = 0; i < 60; i++) {
+      const result = await invoke('/api/zyla-csv-audit', 'POST', quotaSecret);
+      expect(result.status).toBe(200);
+    }
+    const limited = await invoke('/api/zyla-csv-audit', 'POST', quotaSecret);
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toBe('RATE_LIMITED');
+    expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
+  });
+
   it('rejects an oversized request before JSON parsing or worker execution', async () => {
     vi.stubEnv('ZYLA_CSV_ORIGIN_SECRET', secret);
     const oversizedBody = JSON.stringify({ csv: 'x'.repeat(600 * 1024) });

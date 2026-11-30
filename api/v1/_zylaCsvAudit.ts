@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { executeCsvAuditWorker } from '../../src/agent-economy/workers/csvAuditWorker.js';
 import { parseBody, RequestBodyTooLargeError, sendJson } from './_helper.js';
+import { consumeZylaOriginQuota } from './_zylaQuota.js';
 
 const MAX_REQUEST_BYTES = 600 * 1024;
 
@@ -25,6 +26,19 @@ export async function handleZylaCsvAudit(req: any, res: any) {
   const credential = req.headers['x-origin-key'];
   if (typeof credential !== 'string' || !timingSafeEqual(digest(secret), digest(credential))) {
     sendJson(res, 401, { error: 'UNAUTHORIZED' });
+    return;
+  }
+
+  try {
+    const quota = await consumeZylaOriginQuota(secret);
+    if (!quota.allowed) {
+      sendJson(res, 429, { error: 'RATE_LIMITED', retryAfterSeconds: quota.retryAfterSeconds }, {
+        'Retry-After': String(quota.retryAfterSeconds),
+      });
+      return;
+    }
+  } catch {
+    sendJson(res, 503, { error: 'QUOTA_UNAVAILABLE' });
     return;
   }
 
