@@ -43,7 +43,7 @@ export async function handleZylaCsvAudit(req: any, res: any) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || typeof input.csv !== 'string'
     || (input.hasHeader !== undefined && typeof input.hasHeader !== 'boolean')
-    || (input.delimiter !== undefined && ![',', ';', '\\t', '|'].includes(input.delimiter))) {
+    || (input.delimiter !== undefined && ![',', ';', '\t', '|'].includes(input.delimiter))) {
     sendJson(res, 400, { error: 'INVALID_INPUT' });
     return;
   }
