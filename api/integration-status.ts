@@ -146,10 +146,20 @@ export default async function handler(req: any, res: any) {
       }
 
       for (const ord of orders) {
-        if (['CUSTOMER_CREATED', 'CHECKOUT_CREATED', 'PAYMENT_PENDING'].includes(ord.data.state)) {
-          pendingPayments++;
-        }
-      }
+-        if (['CUSTOMER_CREATED', 'CHECKOUT_CREATED', 'PAYMENT_PENDING'].includes(ord.data.state)) {
+-          pendingPayments++;
+-        }
++        // Count only live pending orders to avoid inflating metrics with test or sandbox data.
++        const isLiveOrder =
++          Boolean(ord.data.stripeSessionId?.startsWith('cs_live_')) ||
++          Boolean(ord.data.livemode === true);
++        if (
++          isLiveOrder &&
++          ['CUSTOMER_CREATED', 'CHECKOUT_CREATED', 'PAYMENT_PENDING'].includes(ord.data.state)
++        ) {
++          pendingPayments++;
++        }
++      }
 
       // 3. Jobs Execution Stats
       jobs = await client.list<{ state: string; completedAt?: string; startedAt?: string }>('jobs');
@@ -160,18 +170,22 @@ export default async function handler(req: any, res: any) {
       }
 
       // 4. Internal Credits Ledger
-      const ledgerEntries = await client.listStrict<{ type: string; amountCredits: number; stripePurchase?: CreditPurchase; refundedCents?: number }>('credit_ledger');
+      // NOTE: Ledger entries already reflect payments captured via Stripe events.
+      // To avoid double‑counting, we only aggregate credit amounts without
+      // re‑adding revenue or successful payment counts here.
+      const ledgerEntries = await client.listStrict<{
+        type: string;
+        amountCredits: number;
+        stripePurchase?: CreditPurchase;
+        refundedCents?: number;
+      }>('credit_ledger');
       for (const entry of ledgerEntries) {
         if (entry.data.type === 'CREDIT') {
-          creditsSold += (entry.data.amountCredits || 0);
-          const purchase = entry.data.stripePurchase;
-          if (purchase?.livemode === true && purchase.currency === 'brl') {
-            stripeGrossRevenue += purchase.amountCents / 100;
-            stripeRefunds += (entry.data.refundedCents || 0) / 100;
-            successfulPayments++;
-          }
+          creditsSold += entry.data.amountCredits || 0;
+          // Do NOT increment successfulPayments or stripeGrossRevenue here;
+          // those metrics are derived from Stripe events above.
         } else if (entry.data.type === 'DEBIT') {
-          creditsConsumed += (entry.data.amountCredits || 0);
+          creditsConsumed += entry.data.amountCredits || 0;
         }
       }
 
