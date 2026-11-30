@@ -304,8 +304,44 @@
               }
             }
           },
+          "202": {
+            "description": "PENDING (code SETTLEMENT_PENDING): the payment is recorded and may already be on Base, but is not confirmed yet. Not a failure and not a delivery: there is no PAYMENT-RESPONSE, receipt or result. Wait for Retry-After, then retry the exact same body with the exact same PAYMENT-SIGNATURE. Never sign a new payment for a pending request.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the identical request.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status", "code", "retry"],
+                  "properties": {
+                    "status": { "type": "string", "enum": ["PENDING"] },
+                    "code": { "type": "string", "enum": ["SETTLEMENT_PENDING"] },
+                    "message": { "type": "string" },
+                    "settlementId": { "type": "string" },
+                    "retry": {
+                      "type": "object",
+                      "properties": {
+                        "method": { "type": "string", "enum": ["POST"] },
+                        "reuseRequestBody": { "type": "boolean" },
+                        "reusePaymentSignature": { "type": "boolean" },
+                        "signNewPayment": { "type": "boolean" },
+                        "afterSeconds": { "type": "integer" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "503": {
-            "description": "For SETTLEMENT_PENDING or DELIVERY_UNAVAILABLE, honor Retry-After and retry the original POST with the same body and PAYMENT-SIGNATURE. A paused payment rail requires operator attention. Do not create a new payment for a pending delivery.",
+            "description": "Infrastructure unavailable (PAYMENT_PROVIDER_UNAVAILABLE, DELIVERY_UNAVAILABLE) or a paused payment rail. Honor Retry-After and retry the original POST with the same body and PAYMENT-SIGNATURE when the response says so. Do not create a new payment for an unfinished delivery.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait when the response explicitly permits retrying the original signed request.",
@@ -324,7 +360,7 @@
             }
           }
         },
-        "description": "Validate JSON syntax and optionally check a JSON Schema. The live HTTP 402 Payment-Required header supplies the authoritative Base USDC payment terms.",
+        "description": "Validate JSON syntax and optionally check the supported schema subset (top-level type, required, and per-property type). This is not full JSON Schema Draft 2020-12 validation. The live HTTP 402 Payment-Required header supplies the authoritative Base USDC payment terms.",
         "x-payment-info": {
           "protocols": [
             {

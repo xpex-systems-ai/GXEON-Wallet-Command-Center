@@ -165,6 +165,13 @@ export interface OutboxJob {
   attemptCount: number;
   lastAttemptAt?: string;
   createdAt: string;
+  /** Absent means the original job-dispatch event. */
+  kind?: 'JOB_DISPATCH' | 'X402_DELIVERY';
+  /** x402 delivery events: the facts a downstream consumer needs. Never contains secrets. */
+  payload?: Record<string, unknown>;
+  /** Set only when a downstream consumer acknowledged durable, idempotent persistence. */
+  ackId?: string;
+  ackedAt?: string;
 }
 
 export interface EvidenceRecord {
