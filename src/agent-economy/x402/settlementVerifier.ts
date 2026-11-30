@@ -127,7 +127,8 @@ export async function verifyX402Settlement(
       let verified: Awaited<ReturnType<typeof callPayAIFacilitator>>;
       try {
         verified = await callPayAIFacilitator('verify', payment);
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === 'PayAI did not authorize the request.') throw error;
         return { kind: 'pending' };
       }
       if (verified?.isValid !== true || (verified.payer && !sameAddress(verified.payer, auth.from))) {
