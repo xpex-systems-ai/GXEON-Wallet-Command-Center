@@ -74,6 +74,12 @@ describe('x402 recovery after delayed Base finality', () => {
     const discovery = describeX402Service(serviceId, resourceUrl)!;
     const expected = discovery.extensions.bazaar.info;
     const request = { serviceId, resourceUrl, input: expected.input.body };
+    const reserveIntent = vi.spyOn(store, 'reserveX402PaymentIntent');
+    mocks.facilitator.mockImplementation(async (operation: 'verify' | 'settle') => {
+      expect(reserveIntent).toHaveBeenCalledTimes(1);
+      if (operation === 'verify') return { isValid: true, payer };
+      throw new Error('Response lost after broadcast');
+    });
     const unpaid = await handleX402CapabilityExecution({ ...request, headers: {} });
     expect(unpaid.statusCode).toBe(402);
     const challenge = JSON.parse(Buffer.from(unpaid.headers['PAYMENT-REQUIRED'], 'base64').toString());
@@ -173,5 +179,22 @@ describe('x402 recovery after delayed Base finality', () => {
       status: 'PENDING',
       payload: { txHash, serviceId, receiptId: delivered.headers['X-402-Receipt'], rail: 'x402' },
     });
+  });
+
+  it('allows only one concurrent facilitator owner for a reserved payment intent', async () => {
+    const store = getAgentEconomyStore();
+    await store.reserveX402PaymentIntent({
+      id: 'intent-concurrency-test',
+      requestHash: 'request-hash',
+      firstBlock: '41',
+      state: 'RESERVED',
+    });
+    const claims = await Promise.all([
+      store.claimX402PaymentIntent('intent-concurrency-test', 15_000),
+      store.claimX402PaymentIntent('intent-concurrency-test', 15_000),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await store.markX402PaymentIntentSubmitting('intent-concurrency-test')).toBe(true);
+    expect(await store.markX402PaymentIntentSubmitting('intent-concurrency-test')).toBe(false);
   });
 });
