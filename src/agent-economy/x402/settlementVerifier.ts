@@ -66,15 +66,24 @@ export async function verifyX402Settlement(
 ): Promise<PaymentResult> {
   const store = getAgentEconomyStore();
   const { authorization: auth } = payment.payload;
-  const settlementId = createHash('sha256').update([
+  const compositeSettlementId = createHash('sha256').update([
     payment.accepted.network.toLowerCase(),
     payment.accepted.asset.toLowerCase(),
     auth.from.toLowerCase(),
     payment.accepted.payTo.toLowerCase(),
     auth.nonce.toLowerCase(),
   ].join(':')).digest('hex');
-
+  const legacySettlementId = createHash('sha256').update(auth.from + ':' + auth.nonce).digest('hex');
+  let settlementId = compositeSettlementId;
   let intent = await store.getX402PaymentIntent(settlementId);
+  // Preserve pending authorizations created by the previous payer:nonce key.
+  if (!intent && legacySettlementId !== compositeSettlementId) {
+    const legacyIntent = await store.getX402PaymentIntent(legacySettlementId);
+    if (legacyIntent) {
+      settlementId = legacySettlementId;
+      intent = legacyIntent;
+    }
+  }
   if (intent && intent.requestHash !== requestHash) return { kind: 'conflict' };
   if (intent?.txHash) {
     const settlement = await store.getX402Settlement(intent.txHash);
@@ -115,7 +124,12 @@ export async function verifyX402Settlement(
     // ensures only one concurrent request can verify and begin settlement.
     const claimed = await store.claimX402PaymentIntent(settlementId, 15_000);
     if (claimed) {
-      const verified = await callPayAIFacilitator('verify', payment).catch(() => null);
+      let verified: Awaited<ReturnType<typeof callPayAIFacilitator>>;
+      try {
+        verified = await callPayAIFacilitator('verify', payment);
+      } catch {
+        return { kind: 'pending' };
+      }
       if (verified?.isValid !== true || (verified.payer && !sameAddress(verified.payer, auth.from))) {
         return { kind: 'invalid', message: 'The facilitator did not verify the authorization.' };
       }
