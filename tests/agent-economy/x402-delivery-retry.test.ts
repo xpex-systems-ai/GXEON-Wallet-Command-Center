@@ -99,7 +99,7 @@ describe('x402 recovery after delayed Base finality', () => {
     const retry = () => handleX402CapabilityExecution({ ...request, headers });
     const pending = await retry();
     expect(mocks.jsonWorker).not.toHaveBeenCalled();
-    expect(pending.statusCode).toBe(503);
+    expect(pending.statusCode).toBe(202);
     expect(pending.headers['Retry-After']).toBe('30');
     expect(pending.body).toMatchObject({
       error: 'SETTLEMENT_PENDING',
@@ -164,6 +164,14 @@ describe('x402 recovery after delayed Base finality', () => {
     expect(revenue).toHaveLength(1);
     expect(revenue[0]).toMatchObject({
       txHash, serviceId, receiptId: delivered.headers['X-402-Receipt'], status: 'SETTLED',
+    });
+    const pendingOutbox = await store.listPendingOutbox();
+    expect(pendingOutbox).toHaveLength(1);
+    expect(pendingOutbox[0]).toMatchObject({
+      eventType: 'x402.payment.delivered',
+      source: 'gxeon-json-validate',
+      status: 'PENDING',
+      payload: { txHash, serviceId, receiptId: delivered.headers['X-402-Receipt'], rail: 'x402' },
     });
   });
 });
