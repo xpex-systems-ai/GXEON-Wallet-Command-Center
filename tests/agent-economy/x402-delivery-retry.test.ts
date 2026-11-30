@@ -99,11 +99,13 @@ describe('x402 recovery after delayed Base finality', () => {
     const retry = () => handleX402CapabilityExecution({ ...request, headers });
     const pending = await retry();
     expect(mocks.jsonWorker).not.toHaveBeenCalled();
-    expect(pending.statusCode).toBe(503);
+    expect(pending.statusCode).toBe(202);
     expect(pending.headers['Retry-After']).toBe('30');
+    expect(pending.headers['PAYMENT-RESPONSE']).toBeUndefined();
     expect(pending.body).toMatchObject({
-      error: 'SETTLEMENT_PENDING',
-      retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
+      status: 'PENDING',
+      code: 'SETTLEMENT_PENDING',
+      retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true, signNewPayment: false },
     });
     expect(await store.listMachineRevenue()).toHaveLength(0);
     expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(['verify', 'settle']);
@@ -131,12 +133,12 @@ describe('x402 recovery after delayed Base finality', () => {
     });
 
     vi.spyOn(Date, 'now').mockReturnValue((now + 120) * 1000);
-    expect((await retry()).body).toMatchObject({ error: 'SETTLEMENT_PENDING' });
+    expect((await retry()).body).toMatchObject({ status: 'PENDING', code: 'SETTLEMENT_PENDING' });
     expect(mocks.jsonWorker).not.toHaveBeenCalled();
     expect(await store.listMachineRevenue()).toHaveLength(0);
 
     mocks.getBlock.mockRejectedValueOnce(new Error('Base RPC timed out'));
-    expect((await retry()).body).toMatchObject({ error: 'SETTLEMENT_PENDING' });
+    expect((await retry()).body).toMatchObject({ status: 'PENDING', code: 'SETTLEMENT_PENDING' });
     mocks.getBlock.mockImplementation(async ({ blockTag }) =>
       blockTag === 'finalized' ? { number: 42n } : { hash: blockHash });
 

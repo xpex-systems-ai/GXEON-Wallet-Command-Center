@@ -1,14 +1,17 @@
-import { createHash } from 'node:crypto';
 import { getAgentEconomyStore } from '../store.js';
 import { executeCsvAuditWorker, type CsvAuditInput } from '../workers/csvAuditWorker.js';
 import { executeJsonValidateWorker, type JsonValidateInput } from '../workers/jsonValidateWorker.js';
 import { getNetwork } from './networks.js';
+import { canonicalHash } from './canonical.js';
+import { buildX402DeliveryOutbox } from './outbox.js';
 import { getX402Price, X402_SERVICE_PATHS } from './pricing.js';
 import { createX402Receipt } from './receipt.js';
 import { describeX402Service } from './discovery.js';
 import { getX402Readiness, X402_BASE_NETWORK } from './readiness.js';
 import { getPaymentPayload, verifyX402Settlement } from './settlementVerifier.js';
-import type { X402AcceptOption, X402Challenge, X402Receipt, X402SettlementRecord, X402SettlementResponse } from './types.js';
+import type {
+  MachineRevenueRecord, X402AcceptOption, X402Challenge, X402Receipt, X402SettlementRecord, X402SettlementResponse,
+} from './types.js';
 
 export interface X402HandlerResult {
   statusCode: number;
@@ -53,6 +56,20 @@ function retryDelivery(error: string, message: string, retryAfter: string): X402
     message,
     retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
   }, { 'Retry-After': retryAfter });
+}
+
+/**
+ * Documented non-terminal state: payment is reserved or in flight and may already be on chain.
+ * HTTP 202, never 503. It carries no PAYMENT-RESPONSE, receipt or revenue; the buyer must NOT sign again.
+ */
+function pendingResponse(settlementId: string): X402HandlerResult {
+  return response(202, {
+    status: 'PENDING',
+    code: 'SETTLEMENT_PENDING',
+    message: 'Payment is recorded and settling on Base. Retry the exact same request body with the exact same PAYMENT-SIGNATURE header; do not sign a new payment.',
+    settlementId,
+    retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true, signNewPayment: false, afterSeconds: 30 },
+  }, { 'Retry-After': '30' });
 }
 
 async function replayDelivery(store: ReturnType<typeof getAgentEconomyStore>, settlement: X402SettlementRecord) {
@@ -143,18 +160,18 @@ export async function handleX402CapabilityExecution(options: {
         }
       }
     }
-    inputHash = createHash('sha256').update(serialized).digest('hex');
+    // Canonical (key-order independent) so reordered but equal bodies share one identity.
+    inputHash = canonicalHash(data);
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'Invalid capability input.';
     return response(400, { error: 'INVALID_INPUT', message });
   }
 
-  const requestHash = createHash('sha256').update(JSON.stringify([serviceId, inputHash, payment])).digest('hex');
+  // The payment terms are bound separately (payment identity); this hash covers service + body only.
+  const requestHash = canonicalHash({ serviceId, input: data });
   // Discovery metadata can change after a payment intent has been reserved.
-  const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
-  if (paymentResult.kind === 'pending') {
-    return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');
-  }
+  const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, { serviceId, resourceUrl, requestHash });
+  if (paymentResult.kind === 'pending') return pendingResponse(paymentResult.settlementId);
   if (paymentResult.kind === 'delivered') return replayDelivery(store, paymentResult.settlement);
   if (paymentResult.kind === 'conflict') {
     await store.recordSecurityEvent('replaysBlocked');
@@ -191,18 +208,21 @@ export async function handleX402CapabilityExecution(options: {
   const now = receipt.createdAt;
   const passed = 'valid' in result ? result.valid : result.qualityPass;
 
+  const settlement: X402SettlementRecord = {
+    txHash, settlementId, network: X402_BASE_NETWORK, payer, recipient: readiness.payTo,
+    asset: requirements.asset, amountAtomic, amountUsdc, serviceId, quantity: 1,
+    state: 'DELIVERED', claimedAt: now, blockNumber, jobId, receiptId: receipt.receiptId,
+  };
+  const revenue: MachineRevenueRecord = {
+    revenueId: 'rev_' + receipt.receiptId, rail: 'x402', asset: 'USDC', network: X402_BASE_NETWORK,
+    txHash, serviceId, buyer: payer, amountAtomic, amountUsdc, status: 'SETTLED',
+    verifiedAt: now, jobId, receiptId: receipt.receiptId,
+  };
   const committed = await store.commitX402Delivery({
-    settlement: {
-      txHash, settlementId, network: X402_BASE_NETWORK, payer, recipient: readiness.payTo,
-      asset: requirements.asset, amountAtomic, amountUsdc, serviceId, quantity: 1,
-      state: 'DELIVERED', claimedAt: now, blockNumber, jobId, receiptId: receipt.receiptId,
-    },
+    settlement,
     receipt,
-    revenue: {
-      revenueId: 'rev_' + receipt.receiptId, rail: 'x402', asset: 'USDC', network: X402_BASE_NETWORK,
-      txHash, serviceId, buyer: payer, amountAtomic, amountUsdc, status: 'SETTLED',
-      verifiedAt: now, jobId, receiptId: receipt.receiptId,
-    },
+    revenue,
+    outbox: buildX402DeliveryOutbox({ settlement, receipt, revenue }),
     job: {
       jobId, accountId: 'x402_buyer_' + payer, serviceId, quoteId: 'x402_quote_' + settlementId,
       state: 'COMPLETED', financialState: 'CREDITS_SETTLED', input: { sha256: inputHash }, createdAt: now,

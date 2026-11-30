@@ -65,11 +65,63 @@ export interface X402PaymentPayload {
   payload: { signature: string; authorization: Eip3009Authorization };
 }
 
-export interface X402PaymentIntent {
-  id: string;
+/** Everything that must match for a payment authorization to be the same payment. */
+export interface X402PaymentIdentity {
+  protocol: 'x402';
+  x402Version: 2;
+  scheme: 'exact';
+  /** CAIP-2 chain, e.g. eip155:8453 */
+  network: string;
+  /** Token contract, lower-case. */
+  asset: string;
+  payer: string;
+  payee: string;
+  /** EIP-3009 authorization nonce. */
+  nonce: string;
+  serviceId: string;
+  amountAtomic: string;
+  resourceUrl: string;
+  /** Canonical hash of the service ID and request body. */
   requestHash: string;
+  validAfter: string;
+  validBefore: string;
+}
+
+/**
+ * Durable payment intent lifecycle. The record is reserved BEFORE any facilitator call.
+ *
+ * RESERVED  -> VERIFYING -> VERIFIED -> SETTLING -> SETTLED
+ * Any state before SETTLING can fall to FAILED. SETTLING means a facilitator settle call may have
+ * broadcast a transfer: from there the intent is only ever recovered from chain data, never settled again.
+ */
+export type X402PaymentIntentState =
+  | 'RESERVED'
+  | 'VERIFYING'
+  | 'VERIFIED'
+  | 'SETTLING'
+  | 'SETTLED'
+  | 'FAILED';
+
+export interface X402PaymentIntent {
+  /** sha256(payer:nonce): one intent per authorization, whatever else changes. */
+  id: string;
+  /** Hash of the canonical request (service + body). */
+  requestHash: string;
+  /** sha256 of the canonical X402PaymentIdentity. */
+  identityHash: string;
+  identity: X402PaymentIdentity;
+  state: X402PaymentIntentState;
+  /** Optimistic-concurrency counter, incremented by every update. */
+  version: number;
+  /** Lower bound for chain log recovery, captured before any facilitator call. */
   firstBlock: string;
   txHash?: string;
+  /** Lease end while a VERIFYING step is in flight (ISO). */
+  leaseExpiresAt?: string;
+  settleStartedAt?: string;
+  failureReason?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface X402SettlementVerification {

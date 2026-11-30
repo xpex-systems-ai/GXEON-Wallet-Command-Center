@@ -214,6 +214,31 @@ export class FirestoreRestClient {
     return result;
   }
 
+  /** Equality query on one field, paged; fails loudly so an outage never reads as "nothing pending". */
+  async queryEqualsStrict<T>(collection: string, field: string, value: string): Promise<Array<FirestoreDocument<T>>> {
+    const result: Array<FirestoreDocument<T>> = [];
+    const pageSize = 300;
+    for (let offset = 0; ; offset += pageSize) {
+      const response = await firestoreFetch(':runQuery', {
+        method: 'POST',
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: collection }],
+            where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } },
+            orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+            offset,
+            limit: pageSize,
+          },
+        }),
+      });
+      if (!response.ok) throw new Error(`Firestore QUERY failed with HTTP ${response.status}`);
+      const rows = await response.json() as Array<{ document?: FirestoreRestDocument }>;
+      const documents = rows.flatMap(row => row.document ? [row.document] : []);
+      result.push(...documents.map(asDocument<T>));
+      if (documents.length < pageSize) return result;
+    }
+  }
+
   async healthCheck(): Promise<boolean> {
     try {
       const response = await firestoreFetch('/payments?pageSize=1');

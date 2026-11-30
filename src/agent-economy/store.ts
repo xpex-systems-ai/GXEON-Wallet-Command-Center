@@ -48,6 +48,8 @@ interface X402Delivery {
   revenue: MachineRevenueRecord;
   job: Job;
   result: JobResult;
+  /** Written in the same atomic commit as the delivery; one deterministic event per settlement. */
+  outbox: OutboxJob;
 }
 
 function nextMachineCustomer(revenue: MachineRevenueRecord, existing?: MachineCustomerRecord) {
@@ -124,7 +126,13 @@ export interface IAgentEconomyStore {
   releaseWorkerLease(jobId: string, fencingToken: number): Promise<boolean>;
   saveOutboxJob(outbox: OutboxJob): Promise<void>;
   listPendingOutbox(): Promise<OutboxJob[]>;
-  updateOutboxStatus(outboxId: string, status: OutboxJob['status']): Promise<void>;
+  /** Patch may only carry delivery bookkeeping; it never rewrites the event identity. */
+  updateOutboxStatus(
+    outboxId: string,
+    status: OutboxJob['status'],
+    patch?: Partial<Pick<OutboxJob, 'attemptCount' | 'lastAttemptAt' | 'ackId' | 'ackedAt'>>
+  ): Promise<void>;
+  getOutbox(outboxId: string): Promise<OutboxJob | null>;
   getWorker(workerId: string): Promise<WorkerDefinition | null>;
   saveWorker(worker: WorkerDefinition): Promise<void>;
   listWorkers(): Promise<WorkerDefinition[]>;
@@ -135,7 +143,15 @@ export interface IAgentEconomyStore {
   getX402Settlement(txHash: string): Promise<X402SettlementRecord | null>;
   getX402PaymentIntent(id: string): Promise<X402PaymentIntent | null>;
   reserveX402PaymentIntent(intent: X402PaymentIntent): Promise<{ created: boolean; record: X402PaymentIntent }>;
-  setX402PaymentTransaction(id: string, txHash: string): Promise<void>;
+  /**
+   * Compare-and-set: applies the patch only if the stored version equals expectedVersion.
+   * Returns the current record either way, so callers can tell a lost race from a missing intent.
+   */
+  updateX402PaymentIntent(
+    id: string,
+    expectedVersion: number,
+    patch: Partial<Omit<X402PaymentIntent, 'id' | 'identity' | 'identityHash' | 'requestHash' | 'version' | 'createdAt'>>
+  ): Promise<{ applied: boolean; record: X402PaymentIntent | null }>;
   commitX402Delivery(delivery: X402Delivery): Promise<boolean>;
   saveX402Receipt(receipt: X402Receipt): Promise<void>;
   getX402Receipt(receiptId: string): Promise<X402Receipt | null>;
@@ -393,15 +409,21 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
   }
 
   async listPendingOutbox(): Promise<OutboxJob[]> {
-    return Array.from(this.outbox.values()).filter((o) => o.status === 'PENDING');
+    return Array.from(this.outbox.values()).filter((o) => o.status === 'PENDING').map((o) => structuredClone(o));
   }
 
-  async updateOutboxStatus(outboxId: string, status: OutboxJob['status']): Promise<void> {
+  async getOutbox(outboxId: string): Promise<OutboxJob | null> {
     const item = this.outbox.get(outboxId);
-    if (item) {
-      item.status = status;
-      this.outbox.set(outboxId, item);
-    }
+    return item ? structuredClone(item) : null;
+  }
+
+  async updateOutboxStatus(
+    outboxId: string,
+    status: OutboxJob['status'],
+    patch: Partial<Pick<OutboxJob, 'attemptCount' | 'lastAttemptAt' | 'ackId' | 'ackedAt'>> = {}
+  ): Promise<void> {
+    const item = this.outbox.get(outboxId);
+    if (item) this.outbox.set(outboxId, { ...item, ...patch, status });
   }
 
   async getWorker(workerId: string): Promise<WorkerDefinition | null> {
@@ -446,27 +468,37 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
   }
 
   async getX402PaymentIntent(id: string): Promise<X402PaymentIntent | null> {
-    return this.x402PaymentIntents.get(id) ?? null;
+    const existing = this.x402PaymentIntents.get(id);
+    return existing ? structuredClone(existing) : null;
   }
 
+  // Map get+set runs without an await in between, so exactly one concurrent caller creates the intent.
   async reserveX402PaymentIntent(intent: X402PaymentIntent) {
     const existing = this.x402PaymentIntents.get(intent.id);
-    if (existing) return { created: false, record: existing };
-    this.x402PaymentIntents.set(intent.id, intent);
-    return { created: true, record: intent };
+    if (existing) return { created: false, record: structuredClone(existing) };
+    this.x402PaymentIntents.set(intent.id, structuredClone(intent));
+    return { created: true, record: structuredClone(intent) };
   }
 
-  async setX402PaymentTransaction(id: string, txHash: string): Promise<void> {
+  async updateX402PaymentIntent(
+    id: string,
+    expectedVersion: number,
+    patch: Partial<X402PaymentIntent>
+  ) {
     const existing = this.x402PaymentIntents.get(id);
-    if (!existing) throw new Error('Missing x402 payment intent');
-    this.x402PaymentIntents.set(id, { ...existing, txHash });
+    if (!existing) return { applied: false, record: null };
+    if (existing.version !== expectedVersion) return { applied: false, record: structuredClone(existing) };
+    const next = { ...existing, ...patch, version: existing.version + 1, updatedAt: new Date().toISOString() };
+    this.x402PaymentIntents.set(id, next);
+    return { applied: true, record: structuredClone(next) };
   }
 
-  async commitX402Delivery({ settlement, receipt, revenue, job, result }: X402Delivery) {
+  async commitX402Delivery({ settlement, receipt, revenue, job, result, outbox }: X402Delivery) {
     const txHash = settlement.txHash.toLowerCase();
     if (this.x402Settlements.has(txHash)) return false;
     const payer = revenue.buyer.toLowerCase();
     this.x402Settlements.set(txHash, settlement);
+    this.outbox.set(outbox.outboxId, { ...outbox });
     this.x402Receipts.set(receipt.receiptId, receipt);
     this.machineRevenue.set(revenue.revenueId, revenue);
     this.jobs.set(job.jobId, job);
@@ -805,13 +837,23 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
   }
 
   async listPendingOutbox(): Promise<OutboxJob[]> {
-    return [];
+    // Strict: an unreadable outbox must fail loudly, never look like an empty one.
+    const docs = await this.client.queryEqualsStrict<OutboxJob>('outbox_jobs', 'status', 'PENDING');
+    return docs.map((doc) => doc.data);
   }
 
-  async updateOutboxStatus(outboxId: string, status: OutboxJob['status']): Promise<void> {
+  async getOutbox(outboxId: string): Promise<OutboxJob | null> {
+    return (await this.client.get<OutboxJob>('outbox_jobs', outboxId))?.data ?? null;
+  }
+
+  async updateOutboxStatus(
+    outboxId: string,
+    status: OutboxJob['status'],
+    patch: Partial<Pick<OutboxJob, 'attemptCount' | 'lastAttemptAt' | 'ackId' | 'ackedAt'>> = {}
+  ): Promise<void> {
     const doc = await this.client.get<OutboxJob>('outbox_jobs', outboxId);
     if (doc) {
-      await this.client.set('outbox_jobs', outboxId, { ...doc.data, status });
+      await this.client.set('outbox_jobs', outboxId, { ...patch, status } as Record<string, unknown>);
     }
   }
 
@@ -879,20 +921,35 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
     return (await this.client.get<X402PaymentIntent>('x402_payment_intents', id))?.data ?? null;
   }
 
+  // createIfAbsent is a single Firestore create (documentId): the server decides the one winner.
   async reserveX402PaymentIntent(intent: X402PaymentIntent) {
     const result = await this.client.createIfAbsent('x402_payment_intents', intent.id, { ...intent });
-    return { created: result.created, record: result.document.data };
+    return { created: result.created, record: result.document.data as X402PaymentIntent };
   }
 
-  async setX402PaymentTransaction(id: string, txHash: string): Promise<void> {
-    await this.client.set('x402_payment_intents', id, { txHash });
+  async updateX402PaymentIntent(id: string, expectedVersion: number, patch: Partial<X402PaymentIntent>) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const doc = await this.client.get<X402PaymentIntent>('x402_payment_intents', id);
+      if (!doc?.updateTime) return { applied: false, record: null };
+      if (doc.data.version !== expectedVersion) return { applied: false, record: doc.data };
+      const next = { ...doc.data, ...patch, version: expectedVersion + 1, updatedAt: new Date().toISOString() };
+      // The updateTime precondition makes the version check and the write one atomic step.
+      const result = await this.client.conditionalCommit([
+        this.client.makeUpdateWrite('x402_payment_intents', id, next as unknown as Record<string, unknown>,
+          { updateTime: doc.updateTime }),
+      ]);
+      if (result === 'COMMITTED') return { applied: true, record: next };
+    }
+    const latest = await this.client.get<X402PaymentIntent>('x402_payment_intents', id);
+    return { applied: false, record: latest?.data ?? null };
   }
 
-  async commitX402Delivery({ settlement, receipt, revenue, job, result }: X402Delivery) {
+  async commitX402Delivery({ settlement, receipt, revenue, job, result, outbox }: X402Delivery) {
     const txHash = settlement.txHash.toLowerCase();
     const payer = revenue.buyer.toLowerCase();
     const writes = [
       this.client.makeUpdateWrite('x402_settlements', txHash, { ...settlement }, { exists: false }),
+      this.client.makeUpdateWrite('outbox_jobs', outbox.outboxId, { ...outbox } as Record<string, unknown>, { exists: false }),
       this.client.makeUpdateWrite('x402_receipts', receipt.receiptId, { ...receipt }, { exists: false }),
       this.client.makeUpdateWrite('machine_revenue', revenue.revenueId, { ...revenue }, { exists: false }),
       this.client.makeUpdateWrite('jobs', job.jobId, { ...job }),
