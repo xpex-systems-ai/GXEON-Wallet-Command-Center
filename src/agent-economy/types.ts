@@ -165,6 +165,9 @@ export interface OutboxJob {
   attemptCount: number;
   lastAttemptAt?: string;
   createdAt: string;
+  eventType?: string;
+  source?: string;
+  payload?: Record<string, unknown>;
 }
 
 export interface EvidenceRecord {
