@@ -52,4 +52,20 @@ describe('Zyla CSV Audit origin', () => {
     expect(result.body.error).toBe('PAYLOAD_TOO_LARGE');
     expect(result.body.maxBytes).toBe(600 * 1024);
   });
+
+  it('accepts a literal tab character as the CSV delimiter', async () => {
+    vi.stubEnv('ZYLA_CSV_ORIGIN_SECRET', secret);
+    const tabSeparated = {
+      csv: 'id\tname\n1\tAna\n2\tBob\n',
+      delimiter: '\t',
+      hasHeader: true,
+    };
+    const result = await invoke('/api/zyla-csv-audit', 'POST', secret, tabSeparated);
+
+    expect(result.status).toBe(200);
+    expect(result.body.qualityPass).toBe(true);
+    expect(result.body.results[0].delimiter).toBe('\t');
+    expect(result.body.results[0].columnCount).toBe(2);
+  });
+
 });
