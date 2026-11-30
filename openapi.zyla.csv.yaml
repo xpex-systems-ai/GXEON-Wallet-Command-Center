@@ -70,6 +70,12 @@ paths:
           headers:
             Allow:
               schema: { type: string, example: POST }
+        '413':
+          description: Request body exceeds the 600 KiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
           description: Staging origin is not configured.
           content:
