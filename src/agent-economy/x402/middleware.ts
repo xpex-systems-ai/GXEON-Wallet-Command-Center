@@ -179,7 +179,11 @@ export async function handleX402CapabilityExecution(options: {
         errors: [message],
       };
     } else {
-      return retryDelivery('EXECUTION_UNAVAILABLE', 'The paid execution could not be completed. Retry the original request.', '5');
+      result = {
+        valid: false,
+        errors: [message],
+        details: { parsedType: 'unknown', byteLength: 0 },
+      };
     }
   }
 
