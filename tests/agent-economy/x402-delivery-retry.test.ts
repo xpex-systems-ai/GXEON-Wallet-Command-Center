@@ -85,10 +85,9 @@ describe('x402 launch scope', () => {
 });
 
 describe('x402 recovery after delayed Base finality', () => {
-  it.each([
-    { serviceId: 'gxeon_json_validate_v1', path: '/x402/json-validate' },
-    { serviceId: 'gxeon_csv_audit_v1', path: '/x402/csv-audit' },
-  ])('returns the original result and receipt once for $serviceId', async ({ serviceId, path }) => {
+  it('returns the original JSON Validate result and receipt once after delayed Base finality', async () => {
+    const serviceId = 'gxeon_json_validate_v1';
+    const path = '/x402/json-validate';
     const store = getAgentEconomyStore();
     const resourceUrl = origin + path;
     const discovery = describeX402Service(serviceId, resourceUrl)!;
@@ -187,5 +186,17 @@ describe('x402 recovery after delayed Base finality', () => {
     expect(revenue[0]).toMatchObject({
       txHash, serviceId, receiptId: delivered.headers['X-402-Receipt'], status: 'SETTLED',
     });
+  });
+
+  it('returns 404 for CSV Audit because it is not part of the first paid launch', async () => {
+    const result = await handleX402CapabilityExecution({
+      serviceId: 'gxeon_csv_audit_v1',
+      input: { csv: 'id,name\\n1,GXEON' },
+      headers: {},
+      resourceUrl: origin + '/x402/csv-audit',
+    });
+    expect(result.statusCode).toBe(404);
+    expect(result.body).toMatchObject({ error: 'UNSUPPORTED_CAPABILITY' });
+    expect(mocks.csvWorker).not.toHaveBeenCalled();
   });
 });
