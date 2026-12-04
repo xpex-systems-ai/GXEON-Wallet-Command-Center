@@ -111,24 +111,24 @@ export async function handleX402CapabilityExecution(options: {
     return response(402, challenge, { 'PAYMENT-REQUIRED': encoded });
   }
 
-  let result: ReturnType<typeof executeCsvAuditWorker> | ReturnType<typeof executeJsonValidateWorker>;
   let inputHash: string;
+  let data: Record<string, unknown>;
   try {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected a JSON object.');
-    const data = input as Record<string, unknown>;
+    data = input as Record<string, unknown>;
     const serialized = JSON.stringify(data);
     if (Buffer.byteLength(serialized, 'utf8') > 2_100_000) throw new Error('Request exceeds the maximum supported size.');
     inputHash = createHash('sha256').update(serialized).digest('hex');
+
+    // Reject invalid request envelopes before asking the buyer to authorize payment.
     if (serviceId === 'gxeon_csv_audit_v1') {
-      result = executeCsvAuditWorker(data as unknown as CsvAuditInput);
-    } else {
-      if (!Object.prototype.hasOwnProperty.call(data, 'payload') && typeof data.rawJson !== 'string') {
-        throw new Error('Provide the JSON to validate in the payload field.');
+      if (typeof data.csv !== 'string' || data.csv.length === 0) throw new Error('csv must be a non-empty string.');
+      if (data.csv.length > 512_000) throw new Error('CSV exceeds maximum size of 512000 characters.');
+      if (data.delimiter !== undefined && ![',', ';', '\\t', '|'].includes(data.delimiter as string)) {
+        throw new Error('Unsupported delimiter.');
       }
-      result = executeJsonValidateWorker({
-        payload: typeof data.rawJson === 'string' ? data.rawJson : data.payload,
-        schema: data.schema as JsonValidateInput['schema'],
-      });
+    } else if (!Object.prototype.hasOwnProperty.call(data, 'payload') && typeof data.rawJson !== 'string') {
+      throw new Error('Provide the JSON to validate in the payload field.');
     }
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'Invalid capability input.';
@@ -149,6 +149,42 @@ export async function handleX402CapabilityExecution(options: {
   if (paymentResult.kind === 'invalid') {
     await store.recordSecurityEvent('invalidPaymentsBlocked');
     return response(402, { error: 'PAYMENT_VERIFICATION_FAILED', message: paymentResult.message });
+  }
+
+  // Paid work starts only after the facilitator and Base chain have confirmed settlement.
+  let result: ReturnType<typeof executeCsvAuditWorker> | ReturnType<typeof executeJsonValidateWorker> | {
+    qualityPass: false;
+    summary: { total: number; healthy: number; failed: number };
+    results: [];
+    errors: string[];
+  };
+  try {
+    if (serviceId === 'gxeon_csv_audit_v1') {
+      result = executeCsvAuditWorker(data as unknown as CsvAuditInput);
+    } else {
+      result = executeJsonValidateWorker({
+        payload: typeof data.rawJson === 'string' ? data.rawJson : data.payload,
+        schema: data.schema as JsonValidateInput['schema'],
+      });
+    }
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'The submitted data could not be audited.';
+    // A paid malformed CSV is still a completed audit: return a machine-readable finding,
+    // persist it with the receipt, and make the retry recover the same result.
+    if (serviceId === 'gxeon_csv_audit_v1') {
+      result = {
+        qualityPass: false,
+        summary: { total: 1, healthy: 0, failed: 1 },
+        results: [],
+        errors: [message],
+      };
+    } else {
+      result = {
+        valid: false,
+        errors: [message],
+        details: { parsedType: 'unknown', byteLength: 0 },
+      };
+    }
   }
 
   const { settlementId, txHash, blockNumber } = paymentResult.proof;

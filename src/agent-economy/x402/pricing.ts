@@ -31,9 +31,11 @@ export const X402_PRICING: Record<string, X402CapabilityPricing> = {
   },
 };
 
+// Launch JSON Validate as the first production capability. CSV Audit remains
+// catalogued internally but is intentionally not exposed on the paid x402 gateway
+// until the JSON reference implementation completes its production acceptance run.
 export const X402_SERVICE_PATHS: Readonly<Record<string, string>> = {
   gxeon_json_validate_v1: '/x402/json-validate',
-  gxeon_csv_audit_v1: '/x402/csv-audit',
 };
 
 export function getX402Price(
