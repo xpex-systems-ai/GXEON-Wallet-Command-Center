@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeAbiParameters, encodeEventTopics, parseAbiItem, type Hex } from 'viem';
 import { getAgentEconomyStore, resetAgentEconomyStoreForTesting } from '../../src/agent-economy/store.js';
 import { handleX402CapabilityExecution } from '../../src/agent-economy/x402/middleware.js';
+import { X402_SERVICE_PATHS } from '../../src/agent-economy/x402/pricing.js';
 import { describeX402Service } from '../../src/agent-economy/x402/discovery.js';
 
 const mocks = vi.hoisted(() => ({
@@ -73,6 +74,14 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe('x402 launch scope', () => {
+  it('exposes JSON Validate only; CSV Audit stays out of the paid gateway launch', () => {
+    expect(X402_SERVICE_PATHS).toEqual({
+      gxeon_json_validate_v1: '/x402/json-validate',
+    });
+  });
 });
 
 describe('x402 recovery after delayed Base finality', () => {
