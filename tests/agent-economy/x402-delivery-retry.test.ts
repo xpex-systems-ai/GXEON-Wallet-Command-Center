@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   getTransactionReceipt: vi.fn(),
   getBlock: vi.fn(),
   facilitator: vi.fn(),
+  jsonWorker: vi.fn(),
+  csvWorker: vi.fn(),
 }));
 
 vi.mock('viem', async (importOriginal) => ({
@@ -24,6 +26,27 @@ vi.mock('../../src/agent-economy/x402/readiness.js', () => ({
 vi.mock('../../src/agent-economy/x402/payaiClient.js', () => ({
   callPayAIFacilitator: mocks.facilitator,
 }));
+
+vi.mock('../../src/agent-economy/workers/jsonValidateWorker.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/agent-economy/workers/jsonValidateWorker.js')>();
+  return {
+    ...actual,
+    executeJsonValidateWorker: (...args: Parameters<typeof actual.executeJsonValidateWorker>) => {
+      mocks.jsonWorker();
+      return actual.executeJsonValidateWorker(...args);
+    },
+  };
+});
+vi.mock('../../src/agent-economy/workers/csvAuditWorker.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/agent-economy/workers/csvAuditWorker.js')>();
+  return {
+    ...actual,
+    executeCsvAuditWorker: (...args: Parameters<typeof actual.executeCsvAuditWorker>) => {
+      mocks.csvWorker();
+      return actual.executeCsvAuditWorker(...args);
+    },
+  };
+});
 
 const payTo = ('0x' + '22'.repeat(20)) as Hex;
 const payer = ('0x' + '33'.repeat(20)) as Hex;
@@ -64,6 +87,8 @@ describe('x402 recovery after delayed Base finality', () => {
     const request = { serviceId, resourceUrl, input: expected.input.body };
     const unpaid = await handleX402CapabilityExecution({ ...request, headers: {} });
     expect(unpaid.statusCode).toBe(402);
+    expect(mocks.jsonWorker).not.toHaveBeenCalled();
+    expect(mocks.csvWorker).not.toHaveBeenCalled();
     const challenge = JSON.parse(Buffer.from(unpaid.headers['PAYMENT-REQUIRED'], 'base64').toString());
     expect(challenge).toEqual(unpaid.body);
     expect(challenge.extensions).toEqual(discovery.extensions);
@@ -94,6 +119,8 @@ describe('x402 recovery after delayed Base finality', () => {
     });
     expect(await store.listMachineRevenue()).toHaveLength(0);
     expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(['verify', 'settle']);
+    expect(mocks.jsonWorker).not.toHaveBeenCalled();
+    expect(mocks.csvWorker).not.toHaveBeenCalled();
     expect(mocks.facilitator.mock.calls[1][1].extensions).toEqual(discovery.extensions);
 
     const txLog = {
@@ -129,6 +156,7 @@ describe('x402 recovery after delayed Base finality', () => {
     const [delivered, concurrentRetry] = await Promise.all([retry(), retry()]);
     expect(delivered.statusCode).toBe(200);
     expect(concurrentRetry).toEqual(delivered);
+    expect(serviceId === 'gxeon_csv_audit_v1' ? mocks.csvWorker : mocks.jsonWorker).toHaveBeenCalled();
     expect(delivered.body).toMatchObject({
       ...expected.output.example,
       receipt: { txHash, serviceId, amountAtomic: '10000' },
