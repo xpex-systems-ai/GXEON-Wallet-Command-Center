@@ -131,12 +131,16 @@ export async function verifyTreasurySignature(params: {
 
   try {
     const store = getAgentEconomyStore();
+    const signatureDigest = crypto.createHash('sha256').update(signature.toLowerCase()).digest('hex');
+    const reservation = await store.reserveTreasuryChallenge({ challenge_hash: record.challenge_hash, signature_digest: signatureDigest, treasury_address: config.address, chain_id: base.id, state: 'PENDING', created_at: new Date().toISOString() });
+    if (reservation === 'CONFLICT') return { verified: false, error: 'Este challenge já foi utilizado com outra assinatura. Gere um novo challenge.' };
     const prior = await store.getTreasuryVerification(config.address);
-    if (prior?.chain_id === base.id && prior.challenge_hash === record.challenge_hash &&
-        prior.signature.toLowerCase() === signature.toLowerCase()) {
+    if (prior?.chain_id === base.id && prior.challenge_hash === record.challenge_hash && prior.signature.toLowerCase() === signature.toLowerCase()) {
+      await store.markTreasuryChallengeVerified(record.challenge_hash, prior.verified_at);
       return { verified: true, recoveredAddress: config.address, record: prior };
     }
     await store.saveTreasuryVerification(record);
+    await store.markTreasuryChallengeVerified(record.challenge_hash, record.verified_at);
     return { verified: true, recoveredAddress: config.address, record };
   } catch {
     return { verified: false, unavailable: true, error: 'O registro de verificação está indisponível. Tente novamente.' };
