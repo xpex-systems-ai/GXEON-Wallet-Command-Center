@@ -21,6 +21,8 @@ import {
 import { TreasuryVerificationRecord } from './x402/treasuryVerifier.js';
 import { FirestoreRestClient, isFirestoreRestConfigured } from '../../api/_firestoreRest.js';
 
+export interface TreasuryChallengeReservation { challenge_hash:string; signature_digest:string; treasury_address:string; chain_id:number; state:'PENDING'|'VERIFIED'; created_at:string; verified_at?:string; }
+
 export interface IdempotencyRecord {
   idempotencyKey: string;
   accountId: string;
@@ -152,6 +154,8 @@ export interface IAgentEconomyStore {
     circuitBreakerEvents: number;
     paymentChallenges: number;
   }>;
+  reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'CONFLICT'>;
+  markTreasuryChallengeVerified(hash:string, verifiedAt:string): Promise<void>;
   saveTreasuryVerification(record: TreasuryVerificationRecord): Promise<void>;
   getTreasuryVerification(address: string): Promise<TreasuryVerificationRecord | null>;
 }
@@ -186,6 +190,7 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
     paymentChallenges: 0,
   };
   private treasuryVerifications = new Map<string, TreasuryVerificationRecord>();
+  private treasuryChallengeReservations = new Map<string, TreasuryChallengeReservation>();
   private nextFencingToken = 1;
 
   constructor() {
@@ -534,6 +539,15 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
     return { ...this.securityMetrics };
   }
 
+  async reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'CONFLICT'> {
+    const old = this.treasuryChallengeReservations.get(record.challenge_hash);
+    if (old) return old.signature_digest === record.signature_digest && old.treasury_address === record.treasury_address && old.chain_id === record.chain_id ? 'RETRY' : 'CONFLICT';
+    this.treasuryChallengeReservations.set(record.challenge_hash, { ...record }); return 'RESERVED';
+  }
+  async markTreasuryChallengeVerified(hash: string, at: string): Promise<void> {
+    const old = this.treasuryChallengeReservations.get(hash); if (!old) throw new Error('Treasury challenge reservation missing');
+    this.treasuryChallengeReservations.set(hash, { ...old, state: 'VERIFIED', verified_at: at });
+  }
   async saveTreasuryVerification(record: TreasuryVerificationRecord): Promise<void> {
     this.treasuryVerifications.set(record.treasury_address.toLowerCase(), { ...record });
   }
@@ -1013,6 +1027,19 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
     };
   }
 
+  async reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'CONFLICT'> {
+    const result = await this.client.createIfAbsent('treasury_challenge_replays', record.challenge_hash, { ...record });
+    if (result.created) return 'RESERVED';
+    const old = result.document.data as unknown as TreasuryChallengeReservation;
+    return old.signature_digest === record.signature_digest && old.treasury_address === record.treasury_address && old.chain_id === record.chain_id ? 'RETRY' : 'CONFLICT';
+  }
+  async markTreasuryChallengeVerified(hash: string, at: string): Promise<void> {
+    const doc = await this.client.get<TreasuryChallengeReservation>('treasury_challenge_replays', hash);
+    if (!doc) throw new Error('Treasury challenge reservation missing');
+    if (doc.data.state === 'VERIFIED') return;
+    const result = await this.client.conditionalCommit([this.client.makeUpdateWrite('treasury_challenge_replays', hash, { ...doc.data, state: 'VERIFIED', verified_at: at }, { updateTime: doc.updateTime })]);
+    if (result !== 'COMMITTED') throw new Error('Treasury challenge state transition conflict');
+  }
   async saveTreasuryVerification(record: TreasuryVerificationRecord): Promise<void> {
     const key = record.treasury_address.toLowerCase().replace(/[^a-z0-9_]/g, '_');
     await this.client.set(
