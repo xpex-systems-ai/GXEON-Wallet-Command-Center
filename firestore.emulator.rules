@@ -1,0 +1,14 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Emulator-only rules. This file is referenced only by firebase.emulator.json
+    // and must never be used for Firebase deployment.
+    match /treasury_challenge_replays/{challengeId} {
+      allow read, create, update: if true;
+      allow delete: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
