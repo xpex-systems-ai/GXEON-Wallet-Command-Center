@@ -134,6 +134,7 @@ export async function verifyTreasurySignature(params: {
     const signatureDigest = crypto.createHash('sha256').update(signature.toLowerCase()).digest('hex');
     const reservation = await store.reserveTreasuryChallenge({ challenge_hash: record.challenge_hash, signature_digest: signatureDigest, treasury_address: config.address, chain_id: base.id, state: 'PENDING', created_at: new Date().toISOString() });
     if (reservation === 'CONFLICT') return { verified: false, error: 'Este challenge já foi utilizado com outra assinatura. Gere um novo challenge.' };
+    if (reservation === 'ALREADY_VERIFIED') return { verified: false, error: 'Este challenge já foi consumido. Gere um novo challenge para uma nova verificação.' };
     const prior = await store.getTreasuryVerification(config.address);
     if (prior?.chain_id === base.id && prior.challenge_hash === record.challenge_hash && prior.signature.toLowerCase() === signature.toLowerCase()) {
       await store.markTreasuryChallengeVerified(record.challenge_hash, prior.verified_at);
