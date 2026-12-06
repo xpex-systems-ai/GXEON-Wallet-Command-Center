@@ -1,4 +1,5 @@
 import { getVercelOidcToken } from '@vercel/oidc';
+import { resolveGcpRuntimeConfig } from './_gcpEnvironment.js';
 
 export interface FirestoreDocument<T> {
   data: T;
@@ -33,14 +34,20 @@ function required(name: string): string {
 }
 
 export function isFirestoreRestConfigured(): boolean {
-  return Boolean(
-    (process.env.FIREBASE_PROJECT_ID || process.env.GCP_PROJECT_ID) &&
-      process.env.GCP_WIF_AUDIENCE
-  );
+  try {
+    resolveGcpRuntimeConfig();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runtimeConfig() {
+  return resolveGcpRuntimeConfig();
 }
 
 function projectId(): string {
-  return (process.env.FIREBASE_PROJECT_ID || process.env.GCP_PROJECT_ID || '').trim();
+  return runtimeConfig().projectId;
 }
 
 function documentName(collection: string, id: string): string {
@@ -99,7 +106,9 @@ async function getGoogleAccessToken(): Promise<string> {
     return cachedGoogleAccessToken.token;
   }
 
-  const audience = required('GCP_WIF_AUDIENCE');
+  const config = runtimeConfig();
+  if (config.environment === 'development') return 'emulator';
+  const audience = config.audience;
 
   const subjectToken = await getVercelOidcToken({
     audience,
@@ -136,7 +145,7 @@ async function getGoogleAccessToken(): Promise<string> {
   let accessToken = stsJson.access_token;
   let expiresIn = stsJson.expires_in || 3600;
 
-  const serviceAccountEmail = process.env.GCP_SERVICE_ACCOUNT_EMAIL?.trim();
+  const serviceAccountEmail = config.serviceAccountEmail;
   if (serviceAccountEmail) {
     const impersonation = await fetch(
       `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccountEmail)}:generateAccessToken`,
@@ -175,19 +184,19 @@ async function getGoogleAccessToken(): Promise<string> {
 }
 
 async function firestoreFetch(path: string, init?: RequestInit): Promise<Response> {
-  if (!projectId()) throw new Error('FIREBASE_PROJECT_ID or GCP_PROJECT_ID is required');
-  const token = await getGoogleAccessToken();
-  return fetch(
-    `https://firestore.googleapis.com/v1/projects/${projectId()}/databases/(default)/documents${path}`,
-    {
-      ...init,
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        ...(init?.headers || {}),
-      },
-    }
-  );
+  const config = runtimeConfig();
+  const baseUrl = config.environment === 'development'
+    ? `http://${config.emulatorHost}/v1/projects/${config.projectId}/databases/(default)/documents`
+    : `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents`;
+  const token = config.environment === 'development' ? undefined : await getGoogleAccessToken();
+  return fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      'content-type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
 }
 
 function asDocument<T>(doc: FirestoreRestDocument): FirestoreDocument<T> {
