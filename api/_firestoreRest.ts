@@ -183,7 +183,7 @@ async function firestoreFetch(path: string, init?: RequestInit): Promise<Respons
     if (process.env.NODE_ENV === 'production' || !projectId().startsWith('demo-')) {
       throw new Error('Firestore Emulator is permitted only for non-production demo projects');
     }
-    if (!/^(localhost|127\\.0\\.0\\.1):\\d+$/.test(emulatorHost)) {
+    if (!/^(localhost|127\.0\.0\.1):\d+$/.test(emulatorHost)) {
       throw new Error('FIRESTORE_EMULATOR_HOST must target localhost or 127.0.0.1');
     }
     return fetch(
