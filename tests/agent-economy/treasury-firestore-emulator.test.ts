@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FirestoreAgentEconomyStore } from '../../src/agent-economy/store.js';
 
 const reservation = (hash: string) => ({
