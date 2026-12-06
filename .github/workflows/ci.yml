@@ -39,6 +39,11 @@ jobs:
       - name: Vitest
         run: npm test -- --run
 
+      - name: Firestore Emulator integration
+        env:
+          FIREBASE_PROJECT_ID: demo-gxeon
+        run: npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-gxeon "npm run test:firestore-emulator"
+
       - name: Production build
         run: npm run build
 
