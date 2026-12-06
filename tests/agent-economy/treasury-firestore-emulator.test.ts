@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FirestoreAgentEconomyStore } from '../../src/agent-economy/store.js';
+import { isTreasuryChallengeTimestampValid } from '../../src/agent-economy/x402/treasuryVerifier.js';
 
 const reservation = (hash: string) => ({
   challenge_hash: hash,
@@ -14,6 +15,12 @@ const emulatorAvailable = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 
 describe.skipIf(!emulatorAvailable)('Firestore Emulator Treasury integration', () => {
   const store = new FirestoreAgentEconomyStore();
+
+  it('rejects expired and future-dated challenges before persistence verification', () => {
+    const now = Date.now();
+    expect(isTreasuryChallengeTimestampValid(new Date(now - 5 * 60 * 1000).toISOString(), now)).toBe(false);
+    expect(isTreasuryChallengeTimestampValid(new Date(now + 1000).toISOString(), now)).toBe(false);
+  });
 
   it('persists a reservation and permits identical interrupted retry', async () => {
     const record = reservation('1'.repeat(64));
