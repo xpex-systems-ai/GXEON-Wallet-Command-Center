@@ -178,8 +178,11 @@ async function firestoreFetch(path: string, init?: RequestInit): Promise<Respons
   if (!projectId()) throw new Error('FIREBASE_PROJECT_ID or GCP_PROJECT_ID is required');
   const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST?.trim();
   if (emulatorHost) {
-    // Emulator mode is deliberately restricted to loopback. Production continues
-    // to use Vercel OIDC + GCP STS and cannot be redirected to an arbitrary host.
+    // Emulator mode is restricted to non-production demo projects and loopback.
+    // Vercel production/preview always uses Vercel OIDC + GCP STS.
+    if (process.env.NODE_ENV === 'production' || !projectId().startsWith('demo-')) {
+      throw new Error('Firestore Emulator is permitted only for non-production demo projects');
+    }
     if (!/^(localhost|127\\.0\\.0\\.1):\\d+$/.test(emulatorHost)) {
       throw new Error('FIRESTORE_EMULATOR_HOST must target localhost or 127.0.0.1');
     }
