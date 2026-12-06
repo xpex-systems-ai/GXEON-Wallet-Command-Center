@@ -10,14 +10,10 @@ const reservation = (hash: string) => ({
   created_at: new Date().toISOString(),
 });
 
-describe('Firestore Emulator Treasury integration', () => {
-  const store = new FirestoreAgentEconomyStore();
+const emulatorAvailable = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 
-  beforeAll(() => {
-    if (!process.env.FIRESTORE_EMULATOR_HOST) {
-      throw new Error('FIRESTORE_EMULATOR_HOST is required; refusing non-emulator integration test');
-    }
-  });
+describe.skipIf(!emulatorAvailable)('Firestore Emulator Treasury integration', () => {
+  const store = new FirestoreAgentEconomyStore();
 
   it('persists a reservation and permits identical interrupted retry', async () => {
     const record = reservation('1'.repeat(64));
