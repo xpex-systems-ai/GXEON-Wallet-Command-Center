@@ -38,6 +38,13 @@ describe('Treasury challenge replay reservations', () => {
     await expect(store.markTreasuryChallengeVerified('a'.repeat(64), new Date().toISOString())).resolves.toBeUndefined();
   });
 
+  it('rejects a replay after the reservation is VERIFIED', async () => {
+    const store = new MemoryAgentEconomyStore();
+    await store.reserveTreasuryChallenge(reservation());
+    await store.markTreasuryChallengeVerified('a'.repeat(64), new Date().toISOString());
+    expect(await store.reserveTreasuryChallenge(reservation())).toBe('ALREADY_VERIFIED');
+  });
+
   it('fails closed when attempting to complete a reservation that was never persisted', async () => {
     const store = new MemoryAgentEconomyStore();
     await expect(store.markTreasuryChallengeVerified('f'.repeat(64), new Date().toISOString())).rejects.toThrow('Treasury challenge reservation missing');
