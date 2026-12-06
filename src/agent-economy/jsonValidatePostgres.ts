@@ -107,7 +107,13 @@ export class JsonValidatePostgresAdapter {
     });
   }
 
-  recoverPendingDeliveries(limit = 50) {\n    return this.rpc<JsonRecord[]>('json_validate_recover_pending_deliveries', {\n      p_limit: Math.max(1, Math.min(200, Math.floor(limit))),\n    });\n  }\n\n  recoverPendingOutbox(limit = 50) {
+  recoverPendingDeliveries(limit = 50) {
+    return this.rpc<JsonRecord[]>('json_validate_recover_pending_deliveries', {
+      p_limit: Math.max(1, Math.min(200, Math.floor(limit))),
+    });
+  }
+
+  recoverPendingOutbox(limit = 50) {
     return this.rpc<JsonRecord[]>('json_validate_recover_pending_outbox', {
       p_limit: Math.max(1, Math.min(200, Math.floor(limit))),
     });
