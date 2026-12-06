@@ -100,3 +100,24 @@ Run only against a dedicated ephemeral/local Supabase stack, never production:
 
 ## Mission result
 This is a migration design and acceptance checklist only. It is not an implemented PostgreSQL adapter, applied database migration, passing integration suite, Treasury cutover or production approval.
+
+
+## 9. Implementation staged in Preview (2026-12-06)
+- Dedicated Supabase project created: `json-validate-preview` (`dujwusbdlsszfjbqifzo`), region `sa-east-1`, PostgreSQL 17, status `ACTIVE_HEALTHY`.
+- Applied migrations: `20261206214137_json_validate_transactional_core`, `20261206214219_json_validate_server_rpc_gateway`, `20261206214427_json_validate_recovery_and_delivery_guards`.
+- Added a product-scoped server adapter at `src/agent-economy/jsonValidatePostgres.ts`; it fails closed unless `JSON_VALIDATE_SUPABASE_URL` and `JSON_VALIDATE_SUPABASE_SECRET_KEY` exist. It uses server-only RPC calls and does not import any Firestore or production credential.
+- Added unit coverage for fail-closed configuration, rejecting publishable keys, request shape and propagation of database failures.
+- Added SQL migrations to the repository under `supabase/migrations/`.
+- Vercel Preview-only variable `JSON_VALIDATE_SUPABASE_URL` was set for branch `feat/json-validate-postgres-migration-blueprint`. No Production variable was created or changed.
+- No Supabase secret/service-role key was retrieved or exposed. The matching Preview-only `JSON_VALIDATE_SUPABASE_SECRET_KEY` still must be added securely in Vercel; until then the adapter intentionally refuses to start.
+- SQL smoke test used synthetic IDs inside a transaction and rolled back. Duplicate delivery returned `false`, preventing a second receipt/revenue write. This is not a concurrent multi-instance test.
+- Supabase security advisor returned no findings, but the table inspection reported RLS disabled on nine private-schema tables. The schema is not exposed to the Data API and grants deny anon/authenticated access; nevertheless, RLS should be enabled as defense in depth before acceptance. Do not enable blindly without checking service-role behavior.
+- Current integration gap: the adapter is staged but is not wired into `getAgentEconomyStore` or the live JSON Validate route. Firestore remains the runtime store. No Preview deployment or CI result is claimed.
+
+## 10. Remaining acceptance gates
+1. Enable RLS on all nine `json_validate` tables; retain no policies for anon/authenticated and verify service_role bypass/access.
+2. Add the Preview-only server secret in Vercel for this exact Git branch; never reuse a Production key.
+3. Wire only the JSON Validate x402 call graph to this adapter behind an explicit Preview-only storage selector; preserve Firestore in Production.
+4. Add true database integration tests for concurrent intent reservations, same nonce with altered payload, settlement claim races, delivery rollback injection, expired recovery leases and outbox retries.
+5. Run GitHub Actions CI and inspect the Vercel Preview build. Do not run signed-payment tests without separate approval.
+6. Do not claim commercial acceptance until the complete signed-payment -> delivered HTTP 2xx -> receipt -> Cash Engine reconciliation path is independently proven.
