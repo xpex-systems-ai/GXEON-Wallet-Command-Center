@@ -40,6 +40,11 @@ function challengeMessage(address: Address, nonce: string, timestamp: string, ke
   return `${message}\nValidação GXEON: ${tag}`;
 }
 
+export function isTreasuryChallengeTimestampValid(timestamp: string, now = Date.now()): boolean {
+  const issuedAt = Date.parse(timestamp);
+  return Number.isFinite(issuedAt) && issuedAt <= now && now - issuedAt < CHALLENGE_TTL_MS;
+}
+
 function hashChallenge(challenge: string) {
   return crypto.createHash('sha256').update(challenge).digest('hex');
 }
@@ -91,8 +96,7 @@ export async function verifyTreasurySignature(params: {
     return { verified: false, error: 'A carteira retornou um formato de assinatura inválido.' };
   }
   const match = /^GXEON-TREASURY:([a-f0-9]{32}):([^\n]+)\n/.exec(challenge);
-  const issuedAt = match ? Date.parse(match[2]) : NaN;
-  if (!match || !Number.isFinite(issuedAt) || issuedAt > Date.now() || Date.now() - issuedAt >= CHALLENGE_TTL_MS) {
+  if (!match || !isTreasuryChallengeTimestampValid(match[2])) {
     return { verified: false, error: 'A solicitação de assinatura venceu. Conecte a carteira novamente.' };
   }
   const expected = Buffer.from(challengeMessage(config.address, match[1], match[2], config.key));
