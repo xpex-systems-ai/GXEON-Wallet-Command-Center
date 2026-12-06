@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "lint": "eslint src api --max-warnings 0",
-    "typecheck:taskmarket": "tsc --noEmit -p tsconfig.taskmarket.json"
+    "typecheck:taskmarket": "tsc --noEmit -p tsconfig.taskmarket.json",
+    "test:firestore-emulator": "vitest run tests/agent-economy/treasury-firestore-emulator.test.ts"
   },
   "dependencies": {
     "@base-org/account": "2.6.0",
