@@ -176,6 +176,24 @@ async function getGoogleAccessToken(): Promise<string> {
 
 async function firestoreFetch(path: string, init?: RequestInit): Promise<Response> {
   if (!projectId()) throw new Error('FIREBASE_PROJECT_ID or GCP_PROJECT_ID is required');
+  const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST?.trim();
+  if (emulatorHost) {
+    // Emulator mode is deliberately restricted to loopback. Production continues
+    // to use Vercel OIDC + GCP STS and cannot be redirected to an arbitrary host.
+    if (!/^(localhost|127\\.0\\.0\\.1):\\d+$/.test(emulatorHost)) {
+      throw new Error('FIRESTORE_EMULATOR_HOST must target localhost or 127.0.0.1');
+    }
+    return fetch(
+      `http://${emulatorHost}/v1/projects/${projectId()}/databases/(default)/documents${path}`,
+      {
+        ...init,
+        headers: {
+          'content-type': 'application/json',
+          ...(init?.headers || {}),
+        },
+      }
+    );
+  }
   const token = await getGoogleAccessToken();
   return fetch(
     `https://firestore.googleapis.com/v1/projects/${projectId()}/databases/(default)/documents${path}`,
