@@ -3,7 +3,7 @@ export type GcpRuntimeConfig =
   | { environment: 'preview'; projectId: string; audience: string; serviceAccountEmail?: string; emulatorHost?: never }
   | { environment: 'development'; projectId: string; emulatorHost: string; audience?: never; serviceAccountEmail?: never };
 
-function value(env: NodeJS.ProcessEnv, key: string): string {
+function value(env: Record<string, string | undefined>, key: string): string {
   return env[key]?.trim() || '';
 }
 
@@ -12,7 +12,7 @@ function value(env: NodeJS.ProcessEnv, key: string): string {
  * Preview is deliberately fail-closed: it never reads production/legacy GCP variables.
  * Production retains the existing variable names for a zero-touch migration.
  */
-export function resolveGcpRuntimeConfig(env: NodeJS.ProcessEnv = process.env): GcpRuntimeConfig {
+export function resolveGcpRuntimeConfig(env: Record<string, string | undefined> = process.env): GcpRuntimeConfig {
   const runtime = value(env, 'VERCEL_ENV') || 'development';
 
   if (runtime === 'production') {
