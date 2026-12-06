@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryAgentEconomyStore } from '../../src/agent-economy/store.js';
+import { isTreasuryChallengeTimestampValid } from '../../src/agent-economy/x402/treasuryVerifier.js';
 
 const reservation = (overrides: Record<string, unknown> = {}) => ({
   challenge_hash: 'a'.repeat(64),
@@ -12,6 +13,17 @@ const reservation = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('Treasury challenge replay reservations', () => {
+  it('rejects expired and future-dated challenge timestamps', () => {
+    const now = Date.now();
+    expect(isTreasuryChallengeTimestampValid(new Date(now - 5 * 60 * 1000).toISOString(), now)).toBe(false);
+    expect(isTreasuryChallengeTimestampValid(new Date(now + 1000).toISOString(), now)).toBe(false);
+  });
+
+  it('accepts a challenge timestamp inside the five-minute validity window', () => {
+    const now = Date.now();
+    expect(isTreasuryChallengeTimestampValid(new Date(now - 60_000).toISOString(), now)).toBe(true);
+  });
+
   it('reserves a challenge once and permits an identical retry after interruption', async () => {
     const store = new MemoryAgentEconomyStore();
     expect(await store.reserveTreasuryChallenge(reservation())).toBe('RESERVED');
