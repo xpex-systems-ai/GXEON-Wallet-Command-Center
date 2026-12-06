@@ -539,7 +539,7 @@ export class MemoryAgentEconomyStore implements IAgentEconomyStore {
     return { ...this.securityMetrics };
   }
 
-  async reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'CONFLICT'> {
+  async reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'ALREADY_VERIFIED'|'CONFLICT'> {
     const old = this.treasuryChallengeReservations.get(record.challenge_hash);
     if (old) {
       if (old.signature_digest !== record.signature_digest || old.treasury_address !== record.treasury_address || old.chain_id !== record.chain_id) return 'CONFLICT';
@@ -1030,7 +1030,7 @@ export class FirestoreAgentEconomyStore implements IAgentEconomyStore {
     };
   }
 
-  async reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'CONFLICT'> {
+  async reserveTreasuryChallenge(record: TreasuryChallengeReservation): Promise<'RESERVED'|'RETRY'|'ALREADY_VERIFIED'|'CONFLICT'> {
     const result = await this.client.createIfAbsent('treasury_challenge_replays', record.challenge_hash, { ...record });
     if (result.created) return 'RESERVED';
     const old = result.document.data as unknown as TreasuryChallengeReservation;
