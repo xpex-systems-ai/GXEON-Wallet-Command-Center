@@ -1,7 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { FirestoreAgentEconomyStore } from '../../src/agent-economy/store.js';
 
-const collectionId = `treasury_emulator_test_${process.pid}`;
 const reservation = (hash: string) => ({
   challenge_hash: hash,
   signature_digest: 'b'.repeat(64),
