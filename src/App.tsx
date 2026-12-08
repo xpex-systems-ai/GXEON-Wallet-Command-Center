@@ -25,6 +25,7 @@ import { BoTTubeIntegrationGuide } from './pages/BoTTubeIntegrationGuide';
 import { AgentFiOS } from './pages/AgentFiOS';
 import { IntegrationsPanel } from './features/integrations/IntegrationsPanel';
 import { RevenueOperations } from './features/revenue-operations/RevenueOperations';
+import { Web3ProtocolView } from './features/web3-protocol/Web3ProtocolView';
 
 import {
   WalletItem,
@@ -60,7 +61,7 @@ export function App() {
 
   const [currentTab, setCurrentTab] = useState<NavTab>(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    return requested === 'integrations' || requested === 'revenue-operations' ? requested : 'dashboard';
+    return requested === 'integrations' || requested === 'revenue-operations' || requested === 'web3-protocol' ? requested : 'dashboard';
   });
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [bounties, setBounties] = useState<BountyItem[]>([]);
@@ -365,6 +366,10 @@ export function App() {
               bountyStats={bountyStats}
               onNavigate={(tab) => setCurrentTab(tab)}
             />
+          )}
+
+          {currentTab === 'web3-protocol' && (
+            <Web3ProtocolView bounties={bounties} transactions={transactions} auditEvents={auditEvents} wallets={wallets} onNavigate={setCurrentTab} />
           )}
 
           {currentTab === 'agent-economy' && (
