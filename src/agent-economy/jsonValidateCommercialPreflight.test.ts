@@ -55,6 +55,24 @@ describe('JSON Validate commercial preflight', () => {
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
 
+  it('does not activate the production pilot with the commercial flag off', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const res = response();
+    await handler({ method: 'POST', url: '/x402/json-validate-pilot', headers: {} }, res);
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body).error).toBe('CONTROLLED_PILOT_DISABLED');
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+  it('never opens the production pilot from Preview even when the flag is true', async () => {
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
+    const res = response();
+    await handler({ method: 'POST', url: '/x402/json-validate-pilot', headers: {} }, res);
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body).error).toBe('CONTROLLED_PILOT_DISABLED');
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
   it('does not issue a charge while the pilot is disabled', async () => {
     const res = response();
     await handler({ method: 'POST', url: '/x402/json-validate', headers: {} }, res);
