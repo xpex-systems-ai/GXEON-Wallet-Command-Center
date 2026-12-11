@@ -26,6 +26,7 @@ export interface JsonValidatePostgresConfig {
   url?: string;
   secretKey?: string;
   fetchImpl?: typeof fetch;
+  commercialPilot?: boolean;
 }
 
 /**
@@ -37,11 +38,13 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
   private readonly url: string;
   private readonly secretKey: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly commercialPilot: boolean;
 
   constructor(config: JsonValidatePostgresConfig = {}) {
     this.url = (config.url ?? process.env.JSON_VALIDATE_SUPABASE_URL ?? '').replace(/\/$/, '');
     this.secretKey = config.secretKey ?? process.env.JSON_VALIDATE_SUPABASE_SECRET_KEY ?? '';
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.commercialPilot = config.commercialPilot === true;
 
     if (!this.url || !this.secretKey) {
       throw new Error('JSON_VALIDATE_POSTGRES_NOT_CONFIGURED');
@@ -104,6 +107,17 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
     return { database: 'postgresql' as const, ready: true as const };
   }
 
+  pilotHealth() {
+    return this.rpc<{limit: number; reserved: number; remaining: number}>('json_validate_pilot_health', {});
+  }
+
+  cashEvidence(limit = 50, after = '') {
+    return this.rpc<{serviceId: string; source: string; cashEngineAcceptance: string; nextCursor: string | null; records: JsonRecord[]}>(
+      'json_validate_cash_evidence',
+      { p_limit: Math.max(1, Math.min(100, Math.floor(limit))), p_after: after },
+    );
+  }
+
   reservePaymentIntent(intent: X402PaymentIntent, payload: JsonRecord = {}) {
     return this.rpc<JsonRecord>('json_validate_reserve_payment_intent', {
       p_id: intent.id,
@@ -160,12 +174,16 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
 
   async reserveX402PaymentIntent(intent: X402PaymentIntent) {
     try {
-      return await this.reservePaymentIntentOnce(intent);
+      return this.commercialPilot
+        ? await this.rpc<{ created: boolean; record: X402PaymentIntent }>('json_validate_reserve_pilot_intent', {
+          p_id: intent.id, p_request_hash: intent.requestHash, p_first_block: intent.firstBlock,
+        })
+        : await this.reservePaymentIntentOnce(intent);
     } catch (error) {
       // A concurrent conflicting reservation must be reported to the verifier,
       // never interpreted as permission to submit a second payment.
       if (!(error instanceof Error) ||
-          error.message !== 'JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RESERVE_PAYMENT_INTENT_ONCE_FAILED_409') throw error;
+          !['JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RESERVE_PAYMENT_INTENT_ONCE_FAILED_409', 'JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RESERVE_PILOT_INTENT_FAILED_409'].includes(error.message)) throw error;
       const record = await this.getX402PaymentIntent(intent.id);
       if (!record) throw error;
       return { created: false, record };
