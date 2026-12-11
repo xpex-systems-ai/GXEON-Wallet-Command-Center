@@ -1,6 +1,7 @@
 import { handleX402CapabilityExecution } from '../src/agent-economy/x402/middleware.js';
 import { JsonValidatePostgresAdapter } from '../src/agent-economy/jsonValidatePostgres.js';
-import { X402_SERVICE_PATHS } from '../src/agent-economy/x402/pricing.js';
+import { X402_SERVICE_PATHS, getX402Price } from '../src/agent-economy/x402/pricing.js';
+import { getX402Readiness } from '../src/agent-economy/x402/readiness.js';
 import { parseBody, sendJson } from './v1/_helper.js';
 
 const ORIGIN = 'https://gxeon-wallet-command-center.vercel.app';
@@ -14,12 +15,29 @@ export default async function handler(req: any, res: any) {
     process.env.VERCEL_GIT_COMMIT_REF === 'feat/json-validate-postgres-migration-blueprint';
   let executionStore: JsonValidatePostgresAdapter | undefined;
   let resourceOrigin = ORIGIN;
+  if (isolatedPreview && !isJsonValidate) {
+    sendJson(res, 503, { error: 'JSON_VALIDATE_PILOT_SCOPE_ONLY' });
+    return;
+  }
   if (isolatedPreview && isJsonValidate) {
     // Never settle a real payment through the legacy store in this migration Preview.
     if (req.method === 'GET' && requestUrl.searchParams.get('health') === '1') {
       try {
         const health = await new JsonValidatePostgresAdapter().health();
-        sendJson(res, 200, { ...health, paymentRuntime: process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true' ? 'PILOT_CONFIGURED' : 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' });
+        const pilotEnabled = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true';
+        const readiness = await getX402Readiness();
+        const price = getX402Price('gxeon_json_validate_v1');
+        sendJson(res, 200, {
+          ...health,
+          databaseReady: true,
+          paymentReady: pilotEnabled && readiness.enabled,
+          paymentRuntime: !pilotEnabled ? 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' : readiness.enabled ? 'PILOT_READY' : 'BLOCKED_PAYMENT_PREREQUISITES',
+          paymentPrerequisite: readiness.enabled ? 'READY' : readiness.error,
+          network: 'eip155:8453',
+          currency: 'USDC',
+          amountAtomic: price.amountAtomic,
+          amountUsdc: price.amountUsdc,
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : '';
         const status = /^JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RUNTIME_HEALTH_FAILED_(\d{3})$/.exec(message)?.[1];
