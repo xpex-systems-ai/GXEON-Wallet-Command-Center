@@ -69,6 +69,22 @@ export class JsonValidatePostgresAdapter {
     return await response.json() as T;
   }
 
+  async health() {
+    const result = await this.rpc<{
+      database: string;
+      schemaVersion: string;
+      reservationAvailable: boolean;
+      rlsEnabled: boolean;
+    }>('json_validate_runtime_health', {});
+    if (result?.database !== 'postgresql' ||
+        result.schemaVersion !== '20261211170100' ||
+        result.reservationAvailable !== true ||
+        result.rlsEnabled !== true) {
+      throw new Error('JSON_VALIDATE_POSTGRES_SCHEMA_NOT_READY');
+    }
+    return { database: 'postgresql' as const, ready: true as const };
+  }
+
   reservePaymentIntent(intent: X402PaymentIntent, payload: JsonRecord = {}) {
     return this.rpc<JsonRecord>('json_validate_reserve_payment_intent', {
       p_id: intent.id,
