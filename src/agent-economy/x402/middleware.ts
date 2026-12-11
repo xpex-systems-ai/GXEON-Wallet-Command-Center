@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { getAgentEconomyStore } from '../store.js';
+import type { X402ExecutionStore } from '../jsonValidatePostgres.js';
 import { executeCsvAuditWorker, type CsvAuditInput } from '../workers/csvAuditWorker.js';
 import { executeJsonValidateWorker, type JsonValidateInput } from '../workers/jsonValidateWorker.js';
 import { getNetwork } from './networks.js';
@@ -55,7 +56,7 @@ function retryDelivery(error: string, message: string, retryAfter: string): X402
   }, { 'Retry-After': retryAfter });
 }
 
-async function replayDelivery(store: ReturnType<typeof getAgentEconomyStore>, settlement: X402SettlementRecord) {
+async function replayDelivery(store: X402ExecutionStore, settlement: X402SettlementRecord) {
   const [receipt, jobResult] = await Promise.all([
     settlement.receiptId ? store.getX402Receipt(settlement.receiptId) : null,
     settlement.jobId ? store.getJobResult(settlement.jobId) : null,
@@ -71,6 +72,7 @@ export async function handleX402CapabilityExecution(options: {
   input: unknown;
   headers: Record<string, string | string[] | undefined>;
   resourceUrl: string;
+  executionStore?: X402ExecutionStore;
 }): Promise<X402HandlerResult> {
   const { serviceId, input, headers, resourceUrl } = options;
   const discovery = ACTIVE_SERVICES.includes(serviceId) ? describeX402Service(serviceId, resourceUrl) : null;
@@ -81,7 +83,7 @@ export async function handleX402CapabilityExecution(options: {
   const readiness = await getX402Readiness();
   if (!readiness.enabled) return response(503, { error: readiness.error, message: readiness.reason });
 
-  const store = getAgentEconomyStore();
+  const store = options.executionStore ?? getAgentEconomyStore();
   const { amountAtomic, amountUsdc } = getX402Price(serviceId);
   const base = getNetwork(X402_BASE_NETWORK)!;
   const requirements: X402AcceptOption = {
@@ -137,7 +139,9 @@ export async function handleX402CapabilityExecution(options: {
 
   const requestHash = createHash('sha256').update(JSON.stringify([serviceId, inputHash, payment])).digest('hex');
   // Discovery metadata can change after a payment intent has been reserved.
-  const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
+  const paymentResult = options.executionStore
+    ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store)
+    : await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
   if (paymentResult.kind === 'pending') {
     return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');
   }
