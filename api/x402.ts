@@ -12,20 +12,39 @@ export default async function handler(req: any, res: any) {
     requestUrl.pathname === '/x402/json-validate';
   const isolatedPreview = process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'feat/json-validate-postgres-migration-blueprint';
+  let executionStore: JsonValidatePostgresAdapter | undefined;
+  let resourceOrigin = ORIGIN;
   if (isolatedPreview && isJsonValidate) {
     // Never settle a real payment through the legacy store in this migration Preview.
     if (req.method === 'GET' && requestUrl.searchParams.get('health') === '1') {
       try {
         const health = await new JsonValidatePostgresAdapter().health();
-        sendJson(res, 200, { ...health, paymentRuntime: 'BLOCKED_PENDING_INTEGRATION' });
-      } catch {
-        sendJson(res, 503, { error: 'JSON_VALIDATE_POSTGRES_NOT_READY', paymentRuntime: 'BLOCKED' });
+        sendJson(res, 200, { ...health, paymentRuntime: 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        const status = /^JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RUNTIME_HEALTH_FAILED_(\d{3})$/.exec(message)?.[1];
+        const diagnostic = status === '404' ? 'RPC_NOT_FOUND' : status === '401' || status === '403' ? 'RPC_AUTH_FAILED' : status ? 'RPC_HTTP_ERROR' : message === 'JSON_VALIDATE_POSTGRES_SCHEMA_NOT_READY' ? 'SCHEMA_INCOMPLETE' : message === 'JSON_VALIDATE_POSTGRES_NOT_CONFIGURED' ? 'CONFIG_MISSING' : 'CONNECTION_OR_CONFIG_ERROR';
+        sendJson(res, 503, { error: 'JSON_VALIDATE_POSTGRES_NOT_READY', diagnostic, paymentRuntime: 'BLOCKED' });
       }
       return;
     }
     if (req.method === 'POST') {
-      sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Payments are disabled in this migration Preview.' });
-      return;
+      // Intentionally no enablement mechanism until the database is verified and
+      // the commercial pilot is approved. Never accept a live signature here.
+      if (Object.keys(req.headers ?? {}).some(key => key.toLowerCase() === 'payment-signature')) {
+        sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Payments are disabled in this migration Preview.' });
+        return;
+      }
+      try {
+        executionStore = new JsonValidatePostgresAdapter();
+        await executionStore.health();
+        const host = process.env.VERCEL_URL ?? '';
+        if (!/^[a-z0-9-]+\.vercel\.app$/.test(host)) throw new Error('PREVIEW_ORIGIN_UNAVAILABLE');
+        resourceOrigin = 'https://' + host;
+      } catch {
+        sendJson(res, 503, { error: 'JSON_VALIDATE_POSTGRES_NOT_READY', paymentRuntime: 'BLOCKED' });
+        return;
+      }
     }
   }
   if (req.method !== 'POST') {
@@ -48,7 +67,8 @@ export default async function handler(req: any, res: any) {
       serviceId: service[0],
       input: await parseBody(req),
       headers: req.headers,
-      resourceUrl: ORIGIN + path,
+      resourceUrl: resourceOrigin + path,
+      ...(executionStore ? { executionStore } : {}),
     });
     sendJson(res, result.statusCode, result.body, result.headers);
   } catch {
