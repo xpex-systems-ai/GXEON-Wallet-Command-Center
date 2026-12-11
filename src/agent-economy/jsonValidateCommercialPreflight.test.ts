@@ -26,6 +26,54 @@ describe('JSON Validate commercial preflight', () => {
     vi.mocked(getX402Readiness).mockResolvedValue({ enabled: false, error: 'TREASURY_NOT_CONFIGURED', reason: 'No verified treasury' });
   });
   afterEach(() => vi.unstubAllEnvs());
+  it('requires a dedicated token before reading financial evidence', async () => {
+    vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', 't'.repeat(40));
+    for (const authorization of [undefined, 'Bearer wrong']) {
+      const res = response();
+      await handler({ method: 'GET', url: '/x402/json-validate-cash-evidence', headers: { authorization } }, res);
+      expect(res.statusCode).toBe(401);
+    }
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+  });
+  it('returns only authenticated read-only evidence, never an acceptance claim', async () => {
+    const token = 't'.repeat(40);
+    vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
+    const page = { serviceId: 'gxeon_json_validate_v1', source: 'json_validate_postgresql',
+      cashEngineAcceptance: 'NOT_VERIFIED', nextCursor: 'rev_1', records: [{ revenueId: 'rev_1', locallyLinked: true }] };
+    const cashEvidence = vi.fn().mockResolvedValue(page);
+    vi.mocked(JsonValidatePostgresAdapter).mockImplementation(function() {
+      return { health: vi.fn().mockResolvedValue({ ready: true }), cashEvidence } as unknown as JsonValidatePostgresAdapter;
+    });
+    const res = response();
+    await handler({ method: 'GET', url: '/api/x402?path=json-validate-cash-evidence&limit=10&after=rev_0',
+      headers: { authorization: 'Bearer ' + token } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ ...page, reconciliation: 'PENDING_INDEPENDENT_ACCEPTANCE' });
+    expect(cashEvidence).toHaveBeenCalledWith(10, 'rev_0');
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+  it('rejects invalid pagination and write methods without touching the store', async () => {
+    const token = 't'.repeat(40);
+    vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
+    for (const [method, suffix, status] of [['GET','?limit=101',400],['GET','?limit=1&limit=2',400],['POST','',405]] as const) {
+      const res = response();
+      await handler({ method, url: '/x402/json-validate-cash-evidence' + suffix,
+        headers: { authorization: 'Bearer ' + token } }, res);
+      expect(res.statusCode).toBe(status);
+    }
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+  });
+  it('fails closed when the evidence source is unavailable', async () => {
+    const token = 't'.repeat(40);
+    vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
+    vi.mocked(JsonValidatePostgresAdapter).mockImplementation(function() {
+      return { health: vi.fn().mockRejectedValue(new Error('private database detail')) } as unknown as JsonValidatePostgresAdapter;
+    });
+    const res = response();
+    await handler({ method: 'GET', url: '/x402/json-validate-cash-evidence', headers: { authorization: 'Bearer ' + token } }, res);
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body)).toEqual({ error: 'EVIDENCE_SOURCE_UNAVAILABLE' });
+  });
   it('reports database healthy without claiming payment readiness', async () => {
     const res = response();
     await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
