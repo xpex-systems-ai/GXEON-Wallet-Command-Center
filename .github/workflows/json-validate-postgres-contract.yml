@@ -89,3 +89,30 @@ jobs:
           END
           $check$;
           SQL
+
+      - name: Verify two concurrent reservation callers have exactly one winner
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for n in 1 2; do
+            psql -v ON_ERROR_STOP=1 -Atq -c "SET ROLE service_role; SELECT public.json_validate_reserve_payment_intent_once('ci_concurrent_intent','same_hash','100','{}')->>'created';" > "$tmp/$n" &
+            pids[$n]=$!
+          done
+          wait "${pids[1]}"
+          wait "${pids[2]}"
+          test "$(cat "$tmp/1" "$tmp/2" | sort | tr '\n' ' ')" = "false true "
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $check$
+          BEGIN
+            IF (SELECT count(*) FROM json_validate.payment_intents WHERE id='ci_concurrent_intent') <> 1 THEN
+              RAISE EXCEPTION 'CONCURRENT_RESERVATION_DUPLICATED';
+            END IF;
+            BEGIN
+              PERFORM public.json_validate_reserve_payment_intent_once('ci_concurrent_intent','different_hash','100','{}');
+              RAISE EXCEPTION 'CONCURRENT_INTENT_CONFLICT_NOT_REJECTED';
+            EXCEPTION WHEN unique_violation THEN NULL;
+            END;
+          END
+          $check$;
+          SQL
