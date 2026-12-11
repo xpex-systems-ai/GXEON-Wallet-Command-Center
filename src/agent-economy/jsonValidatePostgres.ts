@@ -46,9 +46,20 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
     if (!this.url || !this.secretKey) {
       throw new Error('JSON_VALIDATE_POSTGRES_NOT_CONFIGURED');
     }
-    if (!/^https:\/\//.test(this.url)) {
-      throw new Error('JSON_VALIDATE_SUPABASE_URL_MUST_USE_HTTPS');
+    let endpoint: URL;
+    try {
+      endpoint = new URL(this.url);
+    } catch {
+      throw new Error('JSON_VALIDATE_SUPABASE_URL_INVALID');
     }
+    if (endpoint.protocol !== 'https:' ||
+        !/^[a-z0-9]+\.supabase\.co$/.test(endpoint.hostname) ||
+        endpoint.username || endpoint.password || endpoint.port ||
+        endpoint.pathname !== '/' || endpoint.search || endpoint.hash ||
+        (!config.fetchImpl && endpoint.hostname !== 'dujwusbdlsszfjbqifzo.supabase.co')) {
+      throw new Error('JSON_VALIDATE_SUPABASE_URL_INVALID');
+    }
+    this.url = endpoint.origin;
     if (!this.secretKey.startsWith('sb_secret_')) {
       throw new Error('JSON_VALIDATE_REQUIRES_SERVER_SECRET_KEY_NOT_PUBLIC_KEY');
     }
