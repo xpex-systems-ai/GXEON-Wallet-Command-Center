@@ -12,9 +12,26 @@ describe('JsonValidatePostgresAdapter', () => {
 
   it('rejects public keys for server-side financial persistence', () => {
     expect(() => new JsonValidatePostgresAdapter({
-      url: 'https://preview.supabase.co',
+      url: 'https://dujwusbdlsszfjbqifzo.supabase.co',
       secretKey: 'sb_publishable_not-a-secret',
     })).toThrow('JSON_VALIDATE_REQUIRES_SERVER_SECRET_KEY_NOT_PUBLIC_KEY');
+  });
+
+  it('rejects unapproved project origins without sending a secret', () => {
+    for (const url of [
+      'https://evil.example',
+      'https://other.supabase.co',
+      'https://dujwusbdlsszfjbqifzo.supabase.co.evil.example',
+      'https://user@dujwusbdlsszfjbqifzo.supabase.co',
+      'https://dujwusbdlsszfjbqifzo.supabase.co/rest/v1',
+      'https://dujwusbdlsszfjbqifzo.supabase.co?redirect=evil',
+    ]) {
+      expect(() => new JsonValidatePostgresAdapter({ url, secretKey: 'sb_secret_test' }))
+        .toThrow('JSON_VALIDATE_SUPABASE_URL_INVALID');
+    }
+    expect(() => new JsonValidatePostgresAdapter({
+      url: 'https://dujwusbdlsszfjbqifzo.supabase.co', secretKey: 'sb_secret_test',
+    })).not.toThrow();
   });
 
   it('uses authenticated server RPC and preserves intent idempotency fields', async () => {
