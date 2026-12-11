@@ -19,7 +19,7 @@ export default async function handler(req: any, res: any) {
     if (req.method === 'GET' && requestUrl.searchParams.get('health') === '1') {
       try {
         const health = await new JsonValidatePostgresAdapter().health();
-        sendJson(res, 200, { ...health, paymentRuntime: 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' });
+        sendJson(res, 200, { ...health, paymentRuntime: process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true' ? 'PILOT_CONFIGURED' : 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' });
       } catch (error) {
         const message = error instanceof Error ? error.message : '';
         const status = /^JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RUNTIME_HEALTH_FAILED_(\d{3})$/.exec(message)?.[1];
@@ -29,9 +29,9 @@ export default async function handler(req: any, res: any) {
       return;
     }
     if (req.method === 'POST') {
-      // Intentionally no enablement mechanism until the database is verified and
-      // the commercial pilot is approved. Never accept a live signature here.
-      if (Object.keys(req.headers ?? {}).some(key => key.toLowerCase() === 'payment-signature')) {
+      // Explicit branch-scoped pilot switch, off by default. Do not advertise
+      // a payment challenge until the signed-payment path can accept it.
+      if (process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT !== 'true') {
         sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Payments are disabled in this migration Preview.' });
         return;
       }
