@@ -46,6 +46,23 @@ describe('JsonValidatePostgresAdapter', () => {
     });
   });
 
+  it('accepts only the expected ready remote schema', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        database: 'postgresql', schemaVersion: '20261211170100',
+        reservationAvailable: true, rlsEnabled: true,
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        database: 'postgresql', schemaVersion: '20261211170100',
+        reservationAvailable: false, rlsEnabled: true,
+      })));
+    const adapter = new JsonValidatePostgresAdapter({
+      url: 'https://preview.supabase.co', secretKey: 'sb_secret_preview_only', fetchImpl,
+    });
+    await expect(adapter.health()).resolves.toEqual({ database: 'postgresql', ready: true });
+    await expect(adapter.health()).rejects.toThrow('JSON_VALIDATE_POSTGRES_SCHEMA_NOT_READY');
+  });
+
   it('does not swallow database failures', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response('private-database-detail', { status: 409 }),
