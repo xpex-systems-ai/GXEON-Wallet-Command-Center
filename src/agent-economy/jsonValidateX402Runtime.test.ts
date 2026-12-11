@@ -59,7 +59,11 @@ describe('JSON Validate PostgreSQL x402 middleware (synthetic)', () => {
     const challenge = await handleX402CapabilityExecution({ ...request, headers: {} });
     expect(challenge.statusCode).toBe(402);
     expect(challenge.headers['PAYMENT-REQUIRED']).toBeTruthy();
-    const first = await handleX402CapabilityExecution(request);
+    const rejectedBuyer = await handleX402CapabilityExecution({ ...request, pilotBuyer: '0x' + '44'.repeat(20) });
+    expect(rejectedBuyer.statusCode).toBe(403);
+    expect(verifyX402Settlement).not.toHaveBeenCalled();
+    expect(commitCount).toBe(0);
+    const first = await handleX402CapabilityExecution({ ...request, pilotBuyer: payer });
     expect(first.statusCode).toBe(200);
     expect(first.headers['X-402-Receipt']).toBeTruthy();
     expect(vi.mocked(verifyX402Settlement)).toHaveBeenCalledWith(expect.anything(), expect.any(String), adapter);
