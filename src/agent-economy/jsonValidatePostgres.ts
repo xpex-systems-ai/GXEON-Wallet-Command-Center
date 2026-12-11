@@ -1,6 +1,12 @@
 import type { X402PaymentIntent, X402SettlementRecord, X402Receipt, MachineRevenueRecord } from './x402/types.js';
 
+import type { IAgentEconomyStore } from './store.js';
+import type { JobResult } from './types.js';
+
 type JsonRecord = Record<string, unknown>;
+export type X402ExecutionStore = Pick<IAgentEconomyStore,
+  'getX402PaymentIntent' | 'reserveX402PaymentIntent' | 'setX402PaymentTransaction' |
+  'getX402Settlement' | 'commitX402Delivery' | 'getX402Receipt' | 'getJobResult' | 'recordSecurityEvent'>;
 
 export interface JsonValidateDelivery {
   settlement: X402SettlementRecord;
@@ -27,7 +33,7 @@ export interface JsonValidatePostgresConfig {
  * Uses narrowly scoped Supabase RPCs; never import this module into browser code.
  * The secret key must be unique to the Preview project and stored server-side only.
  */
-export class JsonValidatePostgresAdapter {
+export class JsonValidatePostgresAdapter implements X402ExecutionStore {
   private readonly url: string;
   private readonly secretKey: string;
   private readonly fetchImpl: typeof fetch;
@@ -132,6 +138,59 @@ export class JsonValidatePostgresAdapter {
       p_job: delivery.job,
       p_result: delivery.result,
       p_outbox: delivery.outbox,
+    });
+  }
+
+  getX402PaymentIntent(id: string) {
+    return this.rpc<X402PaymentIntent | null>('json_validate_get_intent', { p_id: id });
+  }
+
+  async reserveX402PaymentIntent(intent: X402PaymentIntent) {
+    try {
+      return await this.reservePaymentIntentOnce(intent);
+    } catch (error) {
+      // A concurrent conflicting reservation must be reported to the verifier,
+      // never interpreted as permission to submit a second payment.
+      if (!(error instanceof Error) ||
+          error.message !== 'JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RESERVE_PAYMENT_INTENT_ONCE_FAILED_409') throw error;
+      const record = await this.getX402PaymentIntent(intent.id);
+      if (!record) throw error;
+      return { created: false, record };
+    }
+  }
+
+  async setX402PaymentTransaction(id: string, txHash: string): Promise<void> {
+    await this.bindVerifiedTransaction(id, txHash);
+  }
+
+  getX402Settlement(txHash: string) {
+    return this.rpc<X402SettlementRecord | null>('json_validate_get_settlement', { p_tx_hash: txHash.toLowerCase() });
+  }
+
+  getX402Receipt(receiptId: string) {
+    return this.rpc<X402Receipt | null>('json_validate_get_receipt', { p_receipt_id: receiptId });
+  }
+
+  getJobResult(jobId: string) {
+    return this.rpc<JobResult | null>('json_validate_get_result', { p_job_id: jobId });
+  }
+
+  commitX402Delivery(delivery: Parameters<X402ExecutionStore['commitX402Delivery']>[0]) {
+    const { settlement, receipt, revenue, job, result } = delivery;
+    if (settlement.serviceId !== 'gxeon_json_validate_v1') throw new Error('JSON_VALIDATE_SERVICE_MISMATCH');
+    const idempotencyKey = 'json_validate:' + settlement.txHash.toLowerCase();
+    return this.rpc<boolean>('json_validate_commit_verified_delivery', {
+      p_settlement: settlement,
+      p_receipt: receipt,
+      p_revenue: revenue,
+      p_job: job,
+      p_result: result,
+      p_outbox: {
+        eventId: idempotencyKey,
+        idempotencyKey,
+        eventType: 'json_validate.delivery.completed',
+        payload: { txHash: settlement.txHash, receiptId: receipt.receiptId, revenueId: revenue.revenueId, amountAtomic: revenue.amountAtomic, network: revenue.network, serviceId: revenue.serviceId },
+      },
     });
   }
 
