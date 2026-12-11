@@ -1,0 +1,91 @@
+name: JSON Validate PostgreSQL contract
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/*json_validate*.sql'
+      - 'supabase/tests/json_validate*'
+      - '.github/workflows/json-validate-postgres-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: json_validate_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: local_ci_only
+      PGDATABASE: json_validate_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare isolated roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN BYPASSRLS;
+          SQL
+      - name: Apply JSON Validate migrations
+        run: |
+          set -euo pipefail
+          for migration in supabase/migrations/*json_validate*.sql; do
+            psql -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Verify access controls and public RPC
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $check$
+          BEGIN
+            IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='json_validate' AND c.relkind='r' AND c.relrowsecurity) <> 9 THEN
+              RAISE EXCEPTION 'RLS_COVERAGE_MISMATCH';
+            END IF;
+            IF has_function_privilege('anon','public.json_validate_reserve_payment_intent(text,text,text,jsonb)','EXECUTE')
+              OR has_function_privilege('authenticated','public.json_validate_reserve_payment_intent(text,text,text,jsonb)','EXECUTE')
+              OR has_schema_privilege('anon','json_validate','USAGE')
+              OR has_schema_privilege('authenticated','json_validate','USAGE') THEN
+              RAISE EXCEPTION 'CLIENT_ACCESS_NOT_BLOCKED';
+            END IF;
+          END
+          $check$;
+          BEGIN;
+          SET LOCAL ROLE service_role;
+          SELECT public.json_validate_reserve_payment_intent('ci_permission_fixture','hash','100','{}');
+          SELECT public.json_validate_bind_verified_transaction('ci_permission_fixture','synthetic_tx');
+          ROLLBACK;
+          SQL
+      - name: Execute transaction acceptance as server role
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "SET ROLE service_role" -c "SET gxeon.synthetic_preview_test = 'on'" -f supabase/tests/json_validate_transaction_contract.sql
+      - name: Verify no synthetic financial records survived
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $check$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM json_validate.payment_intents)
+              OR EXISTS (SELECT 1 FROM json_validate.settlements)
+              OR EXISTS (SELECT 1 FROM json_validate.receipts)
+              OR EXISTS (SELECT 1 FROM json_validate.machine_revenue)
+              OR EXISTS (SELECT 1 FROM json_validate.outbox_events) THEN
+              RAISE EXCEPTION 'SYNTHETIC_DATA_NOT_ROLLED_BACK';
+            END IF;
+          END
+          $check$;
+          SQL
