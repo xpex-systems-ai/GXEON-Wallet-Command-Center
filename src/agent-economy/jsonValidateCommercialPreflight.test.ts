@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import handler from '../../api/x402.js';
+import { JsonValidatePostgresAdapter } from './jsonValidatePostgres.js';
+import { getX402Readiness } from './x402/readiness.js';
+import { handleX402CapabilityExecution } from './x402/middleware.js';
+
+vi.mock('./jsonValidatePostgres.js', () => ({
+  JsonValidatePostgresAdapter: vi.fn(),
+}));
+vi.mock('./x402/readiness.js', () => ({ getX402Readiness: vi.fn() }));
+vi.mock('./x402/middleware.js', () => ({ handleX402CapabilityExecution: vi.fn() }));
+
+function response() {
+  return { setHeader: vi.fn(), statusCode: 0, body: '', end: vi.fn(function(this: {body:string}, body: string) { this.body = body; }) };
+}
+
+describe('JSON Validate commercial preflight', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'feat/json-validate-postgres-migration-blueprint');
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'false');
+    vi.mocked(JsonValidatePostgresAdapter).mockImplementation(function() {
+      return { health: vi.fn().mockResolvedValue({ database: 'postgresql', ready: true }) } as unknown as JsonValidatePostgresAdapter;
+    });
+    vi.mocked(getX402Readiness).mockResolvedValue({ enabled: false, error: 'TREASURY_NOT_CONFIGURED', reason: 'No verified treasury' });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  it('reports database healthy without claiming payment readiness', async () => {
+    const res = response();
+    await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: true, paymentReady: false, paymentPrerequisite: 'TREASURY_NOT_CONFIGURED', amountAtomic: '10000' });
+  });
+  it('does not expose another service through the isolated migration branch', async () => {
+    const res = response();
+    await handler({ method: 'POST', url: '/x402/csv-audit', headers: {} }, res);
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body).error).toBe('JSON_VALIDATE_PILOT_SCOPE_ONLY');
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+  it('does not issue a charge while the pilot is disabled', async () => {
+    const res = response();
+    await handler({ method: 'POST', url: '/x402/json-validate', headers: {} }, res);
+    expect(res.statusCode).toBe(503);
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+  it('does not report payment ready even with an enabled pilot flag when treasury is missing', async () => {
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
+    const res = response();
+    await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
+    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: true, paymentReady: false, paymentRuntime: 'BLOCKED_PAYMENT_PREREQUISITES' });
+  });
+});
