@@ -143,11 +143,11 @@ BEGIN
   x := public.json_validate_reserve_payment_intent_once(prefix,'synthetic_hash','100','{}');
   IF x->>'created' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'RESERVATION_FAILED'; END IF;
   s := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','payer',payer,'recipient',recipient,'asset','synthetic_asset','amountAtomic','10000','serviceId',service,'state','DELIVERED','quantity',1,'blockNumber',100,'jobId',jid,'receiptId',rid);
-  r := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','buyer',payer,'amountAtomic','10000','serviceId',service,'jobId',jid,'receiptId',rid,'blockNumber',100,'currency','USDC','paymentRail','x402','resultHash','synthetic','evidenceHash','synthetic');
+  r := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','buyer',payer,'amountAtomic','10000','serviceId',service,'jobId',jid,'receiptId',rid,'blockNumber',100,'currency','USDC','paymentRail','x402','resultHash',repeat('a',64),'evidenceHash',repeat('b',64));
   rev := jsonb_build_object('txHash',tx,'network','eip155:8453','buyer',payer,'amountAtomic','10000','serviceId',service,'jobId',jid,'receiptId',rid,'revenueId',prefix||'_revenue','status','SETTLED','rail','x402','asset','USDC');
   j := jsonb_build_object('jobId',jid,'serviceId',service,'state','COMPLETED');
   res := j || jsonb_build_object('results',jsonb_build_array(jsonb_build_object('valid',true)));
-  e := jsonb_build_object('eventId',prefix||'_event','idempotencyKey','json_validate:'||tx,'eventType','json_validate.delivery.completed','payload',jsonb_build_object('synthetic',true));
+  e := jsonb_build_object('eventId',prefix||'_event','idempotencyKey','json_validate:'||tx,'eventType','json_validate.delivery.completed','payload',jsonb_build_object('synthetic',true,'txHash',tx,'receiptId',rid,'revenueId',prefix||'_revenue'));
   BEGIN
     PERFORM public.json_validate_commit_verified_delivery(s,r,rev,j,res,e);
     RAISE EXCEPTION 'UNBOUND_PAYMENT_ACCEPTED';
@@ -159,7 +159,34 @@ BEGIN
   IF public.json_validate_commit_verified_delivery(s,r,rev,j,res,e) IS DISTINCT FROM false THEN RAISE EXCEPTION 'REPLAY_DUPLICATED'; END IF;
   IF public.json_validate_get_settlement(tx)->>'state' IS DISTINCT FROM 'DELIVERED' OR public.json_validate_get_receipt(rid) IS DISTINCT FROM r OR public.json_validate_get_result(jid) IS DISTINCT FROM res THEN RAISE EXCEPTION 'REPLAY_READ_FAILED'; END IF;
   IF (SELECT count(*) FROM json_validate.machine_revenue WHERE tx_hash=tx) <> 1 OR (SELECT count(*) FROM json_validate.outbox_events WHERE idempotency_key='json_validate:'||tx) <> 1 THEN RAISE EXCEPTION 'REVENUE_OR_OUTBOX_DUPLICATED'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(public.json_validate_cash_evidence(100,'')->'records') AS record WHERE record->>'revenueId'=prefix||'_revenue' AND record->>'locallyLinked'='true') THEN
+    RAISE EXCEPTION 'CASH_EVIDENCE_LINK_MISSING';
+  END IF;
   RAISE NOTICE 'PASS: runtime verified-delivery RPC, unbound rejection, replay read, one revenue and outbox (synthetic)';
 END
 $runtime$;
+ROLLBACK;
+
+-- Synthetic pilot capacity test: transaction rolls back, no actual payments.
+BEGIN;
+DO $pilot$
+DECLARE p text := 'synthetic_pilot_'||gen_random_uuid()::text; i integer; x jsonb;
+BEGIN
+ IF current_setting('gxeon.synthetic_preview_test',true) IS DISTINCT FROM 'on' THEN RAISE EXCEPTION 'EXPLICIT_PREVIEW_TEST_OPT_IN_REQUIRED'; END IF;
+ IF (public.json_validate_pilot_health()->>'reserved')::int <> 0 THEN RAISE EXCEPTION 'PILOT_TEST_REQUIRES_EMPTY_PILOT'; END IF;
+ FOR i IN 1..10 LOOP
+   x:=public.json_validate_reserve_pilot_intent(p||i,'hash'||i,'100');
+   IF x->>'created' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'PILOT_RESERVATION_FAILED'; END IF;
+ END LOOP;
+ x:=public.json_validate_reserve_pilot_intent(p||1,'hash1','200');
+ IF x->>'created' IS DISTINCT FROM 'false' OR x->'record'->>'firstBlock' IS DISTINCT FROM '100' THEN RAISE EXCEPTION 'PILOT_REPLAY_FAILED'; END IF;
+ BEGIN
+   PERFORM public.json_validate_reserve_pilot_intent(p||11,'hash11','100');
+   RAISE EXCEPTION 'PILOT_LIMIT_BYPASSED';
+ EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM <> 'PILOT_LIMIT_REACHED' THEN RAISE; END IF;
+ END;
+ IF public.json_validate_pilot_health()->>'remaining' IS DISTINCT FROM '0' THEN RAISE EXCEPTION 'PILOT_CAPACITY_INCORRECT'; END IF;
+ RAISE NOTICE 'PASS: ten reserved, eleventh rejected, existing replay preserved';
+END $pilot$;
 ROLLBACK;
