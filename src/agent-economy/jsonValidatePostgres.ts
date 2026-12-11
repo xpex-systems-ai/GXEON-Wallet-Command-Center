@@ -80,11 +80,13 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
       database: string;
       schemaVersion: string;
       reservationAvailable: boolean;
+      runtimeAvailable: boolean;
       rlsEnabled: boolean;
     }>('json_validate_runtime_health', {});
     if (result?.database !== 'postgresql' ||
-        result.schemaVersion !== '20261211170100' ||
+        result.schemaVersion !== '20261211173000' ||
         result.reservationAvailable !== true ||
+        result.runtimeAvailable !== true ||
         result.rlsEnabled !== true) {
       throw new Error('JSON_VALIDATE_POSTGRES_SCHEMA_NOT_READY');
     }
