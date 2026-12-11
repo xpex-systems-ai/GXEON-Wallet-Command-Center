@@ -43,7 +43,7 @@ export class JsonValidatePostgresAdapter {
     if (!/^https:\/\//.test(this.url)) {
       throw new Error('JSON_VALIDATE_SUPABASE_URL_MUST_USE_HTTPS');
     }
-    if (this.secretKey.startsWith('sb_publishable_') || this.secretKey.startsWith('eyJ')) {
+    if (!this.secretKey.startsWith('sb_secret_')) {
       throw new Error('JSON_VALIDATE_REQUIRES_SERVER_SECRET_KEY_NOT_PUBLIC_KEY');
     }
   }
@@ -53,17 +53,17 @@ export class JsonValidatePostgresAdapter {
       method: 'POST',
       headers: {
         apikey: this.secretKey,
-        authorization: `Bearer ${this.secretKey}`,
         'content-type': 'application/json',
         accept: 'application/json',
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {
-      const safeBody = (await response.text()).slice(0, 500);
-      throw new Error(`JSON_VALIDATE_POSTGRES_RPC_${name.toUpperCase()}_FAILED_${response.status}: ${safeBody}`);
+      // Never propagate database response bodies: they can contain private financial data.
+      throw new Error(`JSON_VALIDATE_POSTGRES_RPC_${name.toUpperCase()}_FAILED_${response.status}`);
     }
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
