@@ -73,6 +73,7 @@ export async function handleX402CapabilityExecution(options: {
   headers: Record<string, string | string[] | undefined>;
   resourceUrl: string;
   executionStore?: X402ExecutionStore;
+  pilotBuyer?: string;
 }): Promise<X402HandlerResult> {
   const { serviceId, input, headers, resourceUrl } = options;
   const discovery = ACTIVE_SERVICES.includes(serviceId) ? describeX402Service(serviceId, resourceUrl) : null;
@@ -111,6 +112,10 @@ export async function handleX402CapabilityExecution(options: {
     };
     const encoded = Buffer.from(JSON.stringify(challenge), 'utf8').toString('base64');
     return response(402, challenge, { 'PAYMENT-REQUIRED': encoded });
+  }
+
+  if (options.pilotBuyer && payment.payload.authorization.from.toLowerCase() !== options.pilotBuyer.toLowerCase()) {
+    return response(403, { error: 'PILOT_BUYER_NOT_AUTHORIZED', message: 'This controlled pilot is limited to the agreed buyer.' });
   }
 
   let result: ReturnType<typeof executeCsvAuditWorker> | ReturnType<typeof executeJsonValidateWorker>;
