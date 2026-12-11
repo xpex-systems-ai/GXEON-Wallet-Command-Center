@@ -78,6 +78,18 @@ export class JsonValidatePostgresAdapter {
     });
   }
 
+  reservePaymentIntentOnce(intent: X402PaymentIntent, payload: JsonRecord = {}) {
+    return this.rpc<{ created: boolean; record: X402PaymentIntent }>(
+      'json_validate_reserve_payment_intent_once',
+      {
+        p_id: intent.id,
+        p_request_hash: intent.requestHash,
+        p_first_block: intent.firstBlock,
+        p_payload: payload,
+      },
+    );
+  }
+
   bindVerifiedTransaction(intentId: string, txHash: string) {
     return this.rpc<JsonRecord>('json_validate_bind_verified_transaction', {
       p_id: intentId,
