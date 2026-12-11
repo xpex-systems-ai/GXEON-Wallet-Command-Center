@@ -1,5 +1,6 @@
 import { createPublicClient, decodeEventLog, http, isAddress, parseAbi, type Hex } from 'viem';
 import { base } from 'viem/chains';
+import { JSON_VALIDATE_PILOT_AMOUNT_ATOMIC } from './x402/pricing.js';
 
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const TRANSFER = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
@@ -42,7 +43,7 @@ export async function verifyJsonValidateCashCandidate(
       typeof recipient !== 'string' || !isAddress(recipient) ||
       buyer.toLowerCase() === recipient.toLowerCase() ||
       recipient.toLowerCase() !== expectedRecipient.toLowerCase() ||
-      amountAtomic !== '10000' ||
+      amountAtomic !== JSON_VALIDATE_PILOT_AMOUNT_ATOMIC ||
       typeof blockNumber !== 'number' || !Number.isSafeInteger(blockNumber) || blockNumber <= 0 ||
       !['revenueId','receiptId','jobId','settlementId'].every(k => typeof record[k] === 'string' && (record[k] as string).length > 0) ||
       !['resultHash','evidenceHash'].every(k => typeof record[k] === 'string' && DIGEST.test(record[k] as string))) {
@@ -66,7 +67,7 @@ export async function verifyJsonValidateCashCandidate(
             decoded.args.to.toLowerCase() === recipient.toLowerCase()) transfers.push(decoded.args.value);
       } catch { /* Other token events are not payment evidence. */ }
     }
-    if (transfers.length !== 1 || transfers[0] !== 10000n) return done('CHAIN_MISMATCH');
+    if (transfers.length !== 1 || transfers[0] !== BigInt(JSON_VALIDATE_PILOT_AMOUNT_ATOMIC)) return done('CHAIN_MISMATCH');
     return done('CHAIN_VERIFIED_CANDIDATE');
   } catch {
     return done('CHAIN_UNAVAILABLE');

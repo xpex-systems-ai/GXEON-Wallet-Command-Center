@@ -24,8 +24,8 @@ describe('JSON Validate PostgreSQL x402 middleware (synthetic)', () => {
     const asset = '0x' + '33'.repeat(20);
     const payment: X402PaymentPayload = {
       x402Version: 2,
-      accepted: { scheme: 'exact', network: 'eip155:8453', amount: '10000', asset, payTo, maxTimeoutSeconds: 60 },
-      payload: { signature: 'synthetic', authorization: { from: payer, to: payTo, value: '10000', validAfter: '0', validBefore: '1', nonce: 'synthetic' } },
+      accepted: { scheme: 'exact', network: 'eip155:8453', amount: '1000', asset, payTo, maxTimeoutSeconds: 60 },
+      payload: { signature: 'synthetic', authorization: { from: payer, to: payTo, value: '1000', validAfter: '0', validBefore: '1', nonce: 'synthetic' } },
     };
     vi.mocked(getPaymentPayload).mockReturnValue(payment);
     let committed: Record<string, unknown> | undefined;
@@ -56,15 +56,17 @@ describe('JSON Validate PostgreSQL x402 middleware (synthetic)', () => {
       headers: { 'payment-signature': 'synthetic' },
       executionStore: adapter,
     };
-    const challenge = await handleX402CapabilityExecution({ ...request, headers: {} });
+    const challenge = await handleX402CapabilityExecution({ ...request, headers: {}, pilotBuyer: payer });
     expect(challenge.statusCode).toBe(402);
-    expect(challenge.headers['PAYMENT-REQUIRED']).toBeTruthy();
+    expect(JSON.parse(Buffer.from(challenge.headers['PAYMENT-REQUIRED'], 'base64').toString('utf8')).accepts[0].amount).toBe('1000');
     const rejectedBuyer = await handleX402CapabilityExecution({ ...request, pilotBuyer: '0x' + '44'.repeat(20) });
     expect(rejectedBuyer.statusCode).toBe(403);
     expect(verifyX402Settlement).not.toHaveBeenCalled();
     expect(commitCount).toBe(0);
     const first = await handleX402CapabilityExecution({ ...request, pilotBuyer: payer });
     expect(first.statusCode).toBe(200);
+    expect(committed?.p_receipt).toMatchObject({ amountAtomic: '1000', amountUsdc: '0.001000' });
+    expect(committed?.p_revenue).toMatchObject({ amountAtomic: '1000', amountUsdc: 0.001 });
     expect(first.headers['X-402-Receipt']).toBeTruthy();
     expect(vi.mocked(verifyX402Settlement)).toHaveBeenCalledWith(expect.anything(), expect.any(String), adapter);
     expect(committed?.p_outbox).toMatchObject({
@@ -75,7 +77,7 @@ describe('JSON Validate PostgreSQL x402 middleware (synthetic)', () => {
       kind: 'delivered',
       settlement: committed?.p_settlement as X402SettlementRecord,
     });
-    const replay = await handleX402CapabilityExecution(request);
+    const replay = await handleX402CapabilityExecution({ ...request, pilotBuyer: payer });
     expect(replay.statusCode).toBe(200);
     expect(replay.body).toEqual(first.body);
     expect(replay.headers['X-402-Receipt']).toBe(first.headers['X-402-Receipt']);

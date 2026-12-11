@@ -4,7 +4,7 @@ import { createJsonValidateFencedStore } from '../src/agent-economy/jsonValidate
 import { handleJsonValidateCashFeed } from '../src/agent-economy/jsonValidateCashFeed.js';
 import { getAgentEconomyStore } from '../src/agent-economy/store.js';
 import { isAddress } from 'viem';
-import { X402_SERVICE_PATHS, getX402Price } from '../src/agent-economy/x402/pricing.js';
+import { X402_SERVICE_PATHS, getJsonValidatePilotPrice } from '../src/agent-economy/x402/pricing.js';
 import { getX402Readiness } from '../src/agent-economy/x402/readiness.js';
 import { parseBody, sendJson } from './v1/_helper.js';
 
@@ -59,7 +59,7 @@ export default async function handler(req: any, res: any) {
       const globalNonce = getAgentEconomyStore();
       await globalNonce.getX402PaymentIntent('json_validate_pilot_readiness_probe');
       if (req.method === 'GET' && requestUrl.searchParams.get('health') === '1') {
-        sendJson(res, 200, { databaseReady: true, paymentReady: capacity.remaining > 0, capacity, amountUsdc: 0.01, network: 'eip155:8453', cashEngineAcceptance: 'NOT_VERIFIED' });
+        sendJson(res, 200, { databaseReady: true, paymentReady: capacity.remaining > 0, capacity, ...getJsonValidatePilotPrice(), network: 'eip155:8453', cashEngineAcceptance: 'NOT_VERIFIED' });
         return;
       }
       const signed = Object.entries(req.headers ?? {}).some(([k,v]) => k.toLowerCase() === 'payment-signature' && typeof v === 'string');
@@ -85,7 +85,7 @@ export default async function handler(req: any, res: any) {
         const health = await new JsonValidatePostgresAdapter().health();
         const pilotEnabled = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true';
         const readiness = await getX402Readiness();
-        const price = getX402Price('gxeon_json_validate_v1');
+        const price = getJsonValidatePilotPrice();
         sendJson(res, 200, {
           ...health,
           databaseReady: true,

@@ -9,11 +9,11 @@ const txHash = ('0x' + 'a'.repeat(64)) as Hex;
 const blockHash = ('0x' + 'b'.repeat(64)) as Hex;
 const evidence = {
   revenueId: 'rev_test', receiptId: 'rcpt_test', settlementId: 'settlement_test', jobId: 'job_test',
-  txHash, buyer, recipient, blockNumber: 123, amountAtomic: '10000', network: 'eip155:8453',
+  txHash, buyer, recipient, blockNumber: 123, amountAtomic: '1000', network: 'eip155:8453',
   resultHash: 'c'.repeat(64), evidenceHash: 'd'.repeat(64), locallyLinked: true,
 };
 const abi = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
-function transfer(value = 10000n, address = token) {
+function transfer(value = 1000n, address = token) {
   return { address, data: encodeAbiParameters([{ type: 'uint256' }], [value]),
     topics: encodeEventTopics({ abi, eventName: 'Transfer', args: { from: buyer, to: recipient } }) as Hex[] };
 }
@@ -34,7 +34,7 @@ describe('independent cash candidate verification', () => {
   it('rejects wrong recipient, unlinked evidence, amount and digest before accessing chain', async () => {
     const reader = chain();
     for (const row of [{ ...evidence, recipient: buyer }, { ...evidence, locallyLinked: false },
-      { ...evidence, amountAtomic: '9999' }, { ...evidence, resultHash: 'bad' }]) {
+      { ...evidence, amountAtomic: '999' }, { ...evidence, resultHash: 'bad' }]) {
       expect((await verifyJsonValidateCashCandidate(row, recipient, reader)).status).toBe('EVIDENCE_MISMATCH');
     }
     expect(reader.chainId).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ describe('independent cash candidate verification', () => {
     for (const override of [
       { chainId: vi.fn().mockResolvedValue(1) },
       { canonicalHash: vi.fn().mockResolvedValue('0x' + 'f'.repeat(64)) },
-      ...[[transfer(9999n)], [transfer(10000n, buyer)], [transfer(), transfer()]].map(logs => ({
+      ...[[transfer(999n)], [transfer(1000n, buyer)], [transfer(), transfer()]].map(logs => ({
         receipt: vi.fn().mockResolvedValue({ status: 'success', transactionHash: txHash, blockHash, blockNumber: 123n, logs }),
       })),
       { receipt: vi.fn().mockResolvedValue({ status: 'reverted', transactionHash: txHash, blockHash, blockNumber: 123n, logs: [transfer()] }) },

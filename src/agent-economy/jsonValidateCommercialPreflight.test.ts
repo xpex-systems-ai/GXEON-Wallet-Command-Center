@@ -78,7 +78,7 @@ describe('JSON Validate commercial preflight', () => {
     const res = response();
     await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: true, paymentReady: false, paymentPrerequisite: 'TREASURY_NOT_CONFIGURED', amountAtomic: '10000' });
+    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: true, paymentReady: false, paymentPrerequisite: 'TREASURY_NOT_CONFIGURED', amountAtomic: '1000', amountUsdc: 0.001 });
   });
   it('does not expose another service through the isolated migration branch', async () => {
     const res = response();

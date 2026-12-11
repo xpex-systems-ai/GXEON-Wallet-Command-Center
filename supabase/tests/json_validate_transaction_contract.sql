@@ -136,15 +136,15 @@ BEGIN
     RAISE EXCEPTION 'EXPLICIT_PREVIEW_TEST_OPT_IN_REQUIRED';
   END IF;
   x := public.json_validate_runtime_health();
-  IF x->>'runtimeAvailable' IS DISTINCT FROM 'true' OR x->>'schemaVersion' IS DISTINCT FROM '20261211173000' THEN
+  IF x->>'runtimeAvailable' IS DISTINCT FROM 'true' OR x->>'schemaVersion' IS DISTINCT FROM '20261211183000' THEN
     RAISE EXCEPTION 'RUNTIME_CONTRACT_NOT_READY';
   END IF;
   IF public.json_validate_get_intent(prefix) IS NOT NULL THEN RAISE EXCEPTION 'UNEXPECTED_EXISTING_INTENT'; END IF;
   x := public.json_validate_reserve_payment_intent_once(prefix,'synthetic_hash','100','{}');
   IF x->>'created' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'RESERVATION_FAILED'; END IF;
-  s := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','payer',payer,'recipient',recipient,'asset','synthetic_asset','amountAtomic','10000','serviceId',service,'state','DELIVERED','quantity',1,'blockNumber',100,'jobId',jid,'receiptId',rid);
-  r := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','buyer',payer,'amountAtomic','10000','serviceId',service,'jobId',jid,'receiptId',rid,'blockNumber',100,'currency','USDC','paymentRail','x402','resultHash',repeat('a',64),'evidenceHash',repeat('b',64));
-  rev := jsonb_build_object('txHash',tx,'network','eip155:8453','buyer',payer,'amountAtomic','10000','serviceId',service,'jobId',jid,'receiptId',rid,'revenueId',prefix||'_revenue','status','SETTLED','rail','x402','asset','USDC');
+  s := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','payer',payer,'recipient',recipient,'asset','synthetic_asset','amountAtomic','1000','serviceId',service,'state','DELIVERED','quantity',1,'blockNumber',100,'jobId',jid,'receiptId',rid);
+  r := jsonb_build_object('txHash',tx,'settlementId',prefix,'network','eip155:8453','buyer',payer,'amountAtomic','1000','serviceId',service,'jobId',jid,'receiptId',rid,'blockNumber',100,'currency','USDC','paymentRail','x402','resultHash',repeat('a',64),'evidenceHash',repeat('b',64));
+  rev := jsonb_build_object('txHash',tx,'network','eip155:8453','buyer',payer,'amountAtomic','1000','serviceId',service,'jobId',jid,'receiptId',rid,'revenueId',prefix||'_revenue','status','SETTLED','rail','x402','asset','USDC');
   j := jsonb_build_object('jobId',jid,'serviceId',service,'state','COMPLETED');
   res := j || jsonb_build_object('results',jsonb_build_array(jsonb_build_object('valid',true)));
   e := jsonb_build_object('eventId',prefix||'_event','idempotencyKey','json_validate:'||tx,'eventType','json_validate.delivery.completed','payload',jsonb_build_object('synthetic',true,'txHash',tx,'receiptId',rid,'revenueId',prefix||'_revenue'));
@@ -155,6 +155,11 @@ BEGIN
   END;
   PERFORM public.json_validate_bind_verified_transaction(prefix,tx);
   IF public.json_validate_get_intent(prefix)->>'txHash' IS DISTINCT FROM tx THEN RAISE EXCEPTION 'INTENT_READ_FAILED'; END IF;
+  BEGIN
+    PERFORM public.json_validate_commit_verified_delivery(s||jsonb_build_object('amountAtomic','10000'),r||jsonb_build_object('amountAtomic','10000'),rev||jsonb_build_object('amountAtomic','10000'),j,res,e);
+    RAISE EXCEPTION 'STALE_PRICE_ACCEPTED';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
   IF public.json_validate_commit_verified_delivery(s,r,rev,j,res,e) IS DISTINCT FROM true THEN RAISE EXCEPTION 'COMMIT_FAILED'; END IF;
   IF public.json_validate_commit_verified_delivery(s,r,rev,j,res,e) IS DISTINCT FROM false THEN RAISE EXCEPTION 'REPLAY_DUPLICATED'; END IF;
   IF public.json_validate_get_settlement(tx)->>'state' IS DISTINCT FROM 'DELIVERED' OR public.json_validate_get_receipt(rid) IS DISTINCT FROM r OR public.json_validate_get_result(jid) IS DISTINCT FROM res THEN RAISE EXCEPTION 'REPLAY_READ_FAILED'; END IF;

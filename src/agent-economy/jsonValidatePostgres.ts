@@ -2,6 +2,7 @@ import type { X402PaymentIntent, X402SettlementRecord, X402Receipt, MachineReven
 
 import type { IAgentEconomyStore } from './store.js';
 import type { JobResult } from './types.js';
+import { JSON_VALIDATE_PILOT_AMOUNT_ATOMIC } from './x402/pricing.js';
 
 type JsonRecord = Record<string, unknown>;
 export type X402ExecutionStore = Pick<IAgentEconomyStore,
@@ -93,12 +94,14 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
     const result = await this.rpc<{
       database: string;
       schemaVersion: string;
+      pilotAmountAtomic: string;
       reservationAvailable: boolean;
       runtimeAvailable: boolean;
       rlsEnabled: boolean;
     }>('json_validate_runtime_health', {});
     if (result?.database !== 'postgresql' ||
-        result.schemaVersion !== '20261211173000' ||
+        result.schemaVersion !== '20261211183000' ||
+        result.pilotAmountAtomic !== JSON_VALIDATE_PILOT_AMOUNT_ATOMIC ||
         result.reservationAvailable !== true ||
         result.runtimeAvailable !== true ||
         result.rlsEnabled !== true) {

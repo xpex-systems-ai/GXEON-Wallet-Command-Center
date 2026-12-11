@@ -4,7 +4,7 @@ import type { X402ExecutionStore } from '../jsonValidatePostgres.js';
 import { executeCsvAuditWorker, type CsvAuditInput } from '../workers/csvAuditWorker.js';
 import { executeJsonValidateWorker, type JsonValidateInput } from '../workers/jsonValidateWorker.js';
 import { getNetwork } from './networks.js';
-import { getX402Price, X402_SERVICE_PATHS } from './pricing.js';
+import { getX402Price, getJsonValidatePilotPrice, X402_SERVICE_PATHS } from './pricing.js';
 import { createX402Receipt } from './receipt.js';
 import { describeX402Service } from './discovery.js';
 import { getX402Readiness, X402_BASE_NETWORK } from './readiness.js';
@@ -85,7 +85,8 @@ export async function handleX402CapabilityExecution(options: {
   if (!readiness.enabled) return response(503, { error: readiness.error, message: readiness.reason });
 
   const store = options.executionStore ?? getAgentEconomyStore();
-  const { amountAtomic, amountUsdc } = getX402Price(serviceId);
+  const { amountAtomic, amountUsdc } = options.pilotBuyer && serviceId === 'gxeon_json_validate_v1'
+    ? getJsonValidatePilotPrice() : getX402Price(serviceId);
   const base = getNetwork(X402_BASE_NETWORK)!;
   const requirements: X402AcceptOption = {
     scheme: 'exact',

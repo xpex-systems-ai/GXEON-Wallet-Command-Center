@@ -66,12 +66,12 @@ describe('JsonValidatePostgresAdapter', () => {
   it('accepts only the expected ready remote schema', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        database: 'postgresql', schemaVersion: '20261211173000',
+        database: 'postgresql', schemaVersion: '20261211183000', pilotAmountAtomic: '1000',
         reservationAvailable: true, runtimeAvailable: true, rlsEnabled: true,
       })))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        database: 'postgresql', schemaVersion: '20261211173000',
-        reservationAvailable: false, runtimeAvailable: true, rlsEnabled: true,
+        database: 'postgresql', schemaVersion: '20261211183000', pilotAmountAtomic: '10000',
+        reservationAvailable: true, runtimeAvailable: true, rlsEnabled: true,
       })));
     const adapter = new JsonValidatePostgresAdapter({
       url: 'https://preview.supabase.co', secretKey: 'sb_secret_preview_only', fetchImpl,
