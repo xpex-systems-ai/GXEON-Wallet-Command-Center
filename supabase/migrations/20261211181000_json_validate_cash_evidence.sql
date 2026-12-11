@@ -42,7 +42,7 @@ returns jsonb language sql stable security invoker set search_path=pg_catalog,js
    'recipient',settlement->>'recipient','buyer',revenue->>'buyer',
    'resultHash',receipt->>'resultHash','evidenceHash',receipt->>'evidenceHash',
    'locallyLinked',locally_linked,'outboxStatus',outbox_status
-  ) order by revenue_id),'[]'::jsonb))
+  ) order by revenue_id),'[]'::jsonb)
  ) from page
 $$;
 revoke all on function public.json_validate_cash_evidence(integer,text) from public,anon,authenticated;
