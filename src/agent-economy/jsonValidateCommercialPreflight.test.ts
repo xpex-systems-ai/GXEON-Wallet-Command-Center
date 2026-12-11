@@ -39,6 +39,22 @@ describe('JSON Validate commercial preflight', () => {
     expect(JSON.parse(res.body).error).toBe('JSON_VALIDATE_PILOT_SCOPE_ONLY');
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
+  it('rejects conflicting path aliases before any payment or store call', async () => {
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
+    for (const url of [
+      '/x402/json-validate?path=csv-audit',
+      '/x402/csv-audit?path=json-validate',
+      '/api/x402?path=json-validate&path=csv-audit',
+    ]) {
+      const res = response();
+      await handler({ method: 'POST', url, headers: {} }, res);
+      expect(res.statusCode).toBe(400);
+      expect(JSON.parse(res.body).error).toBe('AMBIGUOUS_RESOURCE_PATH');
+    }
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+
   it('does not issue a charge while the pilot is disabled', async () => {
     const res = response();
     await handler({ method: 'POST', url: '/x402/json-validate', headers: {} }, res);
