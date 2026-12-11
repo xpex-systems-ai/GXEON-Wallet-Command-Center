@@ -38,7 +38,7 @@ export default async function handler(req: any, res: any) {
   let executionStore: X402ExecutionStore | undefined;
   let pilotBuyer: string | undefined;
   const isProductionPilot = path === '/x402/json-validate-pilot';
-  let resourceOrigin = ORIGIN;
+  const resourceOrigin = ORIGIN;
   if (isProductionPilot) {
     if (process.env.VERCEL_ENV !== 'production' || process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT !== 'true') {
       sendJson(res, 503, { error: 'CONTROLLED_PILOT_DISABLED' });
@@ -89,8 +89,8 @@ export default async function handler(req: any, res: any) {
         sendJson(res, 200, {
           ...health,
           databaseReady: true,
-          paymentReady: pilotEnabled && readiness.enabled,
-          paymentRuntime: !pilotEnabled ? 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' : readiness.enabled ? 'PILOT_READY' : 'BLOCKED_PAYMENT_PREREQUISITES',
+          paymentReady: false,
+          paymentRuntime: !pilotEnabled ? 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' : !readiness.enabled ? 'BLOCKED_PAYMENT_PREREQUISITES' : 'BLOCKED_PREVIEW_NO_REAL_SETTLEMENT',
           paymentPrerequisite: readiness.enabled ? 'READY' : readiness.error,
           network: 'eip155:8453',
           currency: 'USDC',
@@ -106,23 +106,10 @@ export default async function handler(req: any, res: any) {
       return;
     }
     if (req.method === 'POST') {
-      // Explicit branch-scoped pilot switch, off by default. Do not advertise
-      // a payment challenge until the signed-payment path can accept it.
-      if (process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT !== 'true') {
-        sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Payments are disabled in this migration Preview.' });
-        return;
-      }
-      try {
-        const postgres = new JsonValidatePostgresAdapter();
-        await postgres.health();
-        executionStore = createJsonValidateFencedStore(postgres, getAgentEconomyStore());
-        const host = process.env.VERCEL_URL ?? '';
-        if (!/^[a-z0-9-]+\.vercel\.app$/.test(host)) throw new Error('PREVIEW_ORIGIN_UNAVAILABLE');
-        resourceOrigin = 'https://' + host;
-      } catch {
-        sendJson(res, 503, { error: 'JSON_VALIDATE_POSTGRES_NOT_READY', paymentRuntime: 'BLOCKED' });
-        return;
-      }
+      // This branch is a migration sandbox. Only the bounded, buyer-restricted
+      // production pilot may settle external funds, even if a Preview flag is misconfigured.
+      sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Real payments are disabled in this migration Preview.' });
+      return;
     }
   }
   if (req.method !== 'POST') {
