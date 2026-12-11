@@ -36,7 +36,9 @@ describe('JsonValidatePostgresAdapter', () => {
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe('https://preview.supabase.co/rest/v1/rpc/json_validate_reserve_payment_intent');
     expect(init?.method).toBe('POST');
-    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sb_secret_preview_only');
+    expect(new Headers(init?.headers).get('apikey')).toBe('sb_secret_preview_only');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(init?.redirect).toBe('error');
     expect(JSON.parse(String(init?.body))).toMatchObject({
       p_id: 'intent-1',
       p_request_hash: 'hash-1',
@@ -46,7 +48,7 @@ describe('JsonValidatePostgresAdapter', () => {
 
   it('does not swallow database failures', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response('conflict', { status: 409 }),
+      new Response('private-database-detail', { status: 409 }),
     );
     const adapter = new JsonValidatePostgresAdapter({
       url: 'https://preview.supabase.co',
@@ -54,6 +56,6 @@ describe('JsonValidatePostgresAdapter', () => {
       fetchImpl,
     });
     await expect(adapter.bindVerifiedTransaction('intent-1', '0xabc'))
-      .rejects.toThrow('JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_BIND_VERIFIED_TRANSACTION_FAILED_409');
+      .rejects.toThrow(/^JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_BIND_VERIFIED_TRANSACTION_FAILED_409$/);
   });
 });
