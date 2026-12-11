@@ -1,0 +1,114 @@
+-- Synthetic acceptance test. Run ONLY on the isolated json-validate-preview database.
+-- The caller must explicitly set the session variable:
+-- SET gxeon.synthetic_preview_test = 'on';
+-- No facilitator, chain, wallet, real transaction, or external consumer is invoked.
+BEGIN;
+DO $test$
+DECLARE
+  prefix text := 'synthetic_' || gen_random_uuid()::text;
+  intent_id text := prefix || '_intent';
+  tx1 text := prefix || '_tx1';
+  tx2 text := prefix || '_tx2';
+  sid1 text := prefix || '_settlement1';
+  sid2 text := prefix || '_settlement2';
+  payer text := prefix || '_buyer';
+  s1 jsonb;
+  s2 jsonb;
+  r1 jsonb;
+  r2 jsonb;
+  rev1 jsonb;
+  rev2 jsonb;
+  j1 jsonb;
+  j2 jsonb;
+  out1 jsonb;
+  out2 jsonb;
+  x jsonb;
+BEGIN
+  IF current_setting('gxeon.synthetic_preview_test', true) IS DISTINCT FROM 'on' THEN
+    RAISE EXCEPTION 'EXPLICIT_PREVIEW_TEST_OPT_IN_REQUIRED';
+  END IF;
+
+  -- Reservation must keep the original first block and reject request changes.
+  x := json_validate.reserve_payment_intent(intent_id, 'request-a', '100', '{}'::jsonb);
+  x := json_validate.reserve_payment_intent(intent_id, 'request-a', '101', '{}'::jsonb);
+  IF x->>'first_block' IS DISTINCT FROM '100' THEN
+    RAISE EXCEPTION 'RESERVATION_NOT_IDEMPOTENT';
+  END IF;
+  BEGIN
+    PERFORM json_validate.reserve_payment_intent(intent_id, 'request-b', '100', '{}'::jsonb);
+    RAISE EXCEPTION 'CONFLICT_NOT_REJECTED';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  PERFORM json_validate.bind_verified_transaction(intent_id, tx1);
+  PERFORM json_validate.bind_verified_transaction(intent_id, tx1);
+  BEGIN
+    PERFORM json_validate.bind_verified_transaction(intent_id, tx2);
+    RAISE EXCEPTION 'REBIND_NOT_REJECTED';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+
+  s1 := jsonb_build_object('txHash', tx1, 'settlementId', sid1, 'payer', payer,
+    'recipient', prefix || '_merchant', 'network', 'synthetic', 'asset', 'synthetic',
+    'amountAtomic', '10000', 'serviceId', 'gxeon_json_validate_v1', 'state', 'DELIVERED');
+  s2 := s1 || jsonb_build_object('txHash', tx2, 'settlementId', sid2);
+  r1 := jsonb_build_object('txHash', tx1, 'settlementId', sid1, 'jobId', prefix || '_job1',
+    'receiptId', prefix || '_receipt1', 'buyer', payer, 'amountAtomic', '10000');
+  r2 := r1 || jsonb_build_object('txHash', tx2, 'settlementId', sid2,
+    'jobId', prefix || '_job2', 'receiptId', prefix || '_receipt2');
+  rev1 := jsonb_build_object('txHash', tx1, 'revenueId', prefix || '_rev1',
+    'receiptId', prefix || '_receipt1', 'buyer', payer, 'amountAtomic', '10000',
+    'serviceId', 'gxeon_json_validate_v1', 'status', 'SETTLED');
+  rev2 := rev1 || jsonb_build_object('txHash', tx2, 'revenueId', prefix || '_rev2',
+    'receiptId', prefix || '_receipt2');
+  j1 := jsonb_build_object('jobId', prefix || '_job1');
+  j2 := jsonb_build_object('jobId', prefix || '_job2');
+  out1 := jsonb_build_object('eventId', prefix || '_event1', 'idempotencyKey', prefix || '_idem1',
+    'eventType', 'synthetic.test', 'payload', jsonb_build_object('synthetic', true));
+  out2 := out1; -- intentionally collide on the last write of the delivery transaction
+
+  x := json_validate.claim_settlement(tx1, sid1, s1);
+  IF (x->>'claimed')::boolean IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FIRST_CLAIM_FAILED';
+  END IF;
+  x := json_validate.claim_settlement(tx1, sid1, s1);
+  IF (x->>'claimed')::boolean IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'DUPLICATE_CLAIM';
+  END IF;
+  IF json_validate.commit_delivery(s1, r1, rev1, j1, j1, out1) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FIRST_DELIVERY_FAILED';
+  END IF;
+  IF json_validate.commit_delivery(s1, r1, rev1, j1, j1, out1) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'DUPLICATE_DELIVERY';
+  END IF;
+
+  -- A duplicate event must roll back all previous writes in this delivery.
+  PERFORM json_validate.claim_settlement(tx2, sid2, s2);
+  BEGIN
+    PERFORM json_validate.commit_delivery(s2, r2, rev2, j2, j2, out2);
+    RAISE EXCEPTION 'EXPECTED_OUTBOX_CONFLICT_NOT_RAISED';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  IF EXISTS (SELECT 1 FROM json_validate.jobs WHERE job_id = prefix || '_job2')
+     OR EXISTS (SELECT 1 FROM json_validate.execution_results WHERE job_id = prefix || '_job2')
+     OR EXISTS (SELECT 1 FROM json_validate.receipts WHERE tx_hash = tx2)
+     OR EXISTS (SELECT 1 FROM json_validate.machine_revenue WHERE tx_hash = tx2)
+     OR (SELECT state FROM json_validate.settlements WHERE tx_hash = tx2) IS DISTINCT FROM 'CLAIMED'
+  THEN RAISE EXCEPTION 'PARTIAL_DELIVERY_SURVIVED'; END IF;
+  IF (SELECT jobs_purchased FROM json_validate.machine_customers WHERE payer_address = payer) IS DISTINCT FROM 1::bigint
+     OR (SELECT total_atomic FROM json_validate.machine_customers WHERE payer_address = payer) IS DISTINCT FROM 10000::numeric
+  THEN RAISE EXCEPTION 'CUSTOMER_TOTAL_INCONSISTENT'; END IF;
+
+  -- Recovery with a new event for the second verified fixture must succeed.
+  out2 := out1 || jsonb_build_object('eventId', prefix || '_event2', 'idempotencyKey', prefix || '_idem2');
+  IF json_validate.commit_delivery(s2, r2, rev2, j2, j2, out2) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'RECOVERY_DELIVERY_FAILED';
+  END IF;
+  IF (SELECT count(*) FROM json_validate.machine_revenue WHERE tx_hash IN (tx1, tx2)) <> 2
+     OR (SELECT total_atomic FROM json_validate.machine_customers WHERE payer_address = payer) IS DISTINCT FROM 20000::numeric
+  THEN RAISE EXCEPTION 'RECOVERY_TOTAL_INCONSISTENT'; END IF;
+  RAISE NOTICE 'PASS: reservation, binding, duplicate claim/delivery, atomic rollback and recovery (synthetic)';
+END
+$test$;
+ROLLBACK;
+-- This sequential SQL test does NOT establish concurrency, chain finality, HTTP
+-- behavior, Cash Engine consumption, or commercial readiness.
