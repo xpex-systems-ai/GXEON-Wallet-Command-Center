@@ -1,5 +1,8 @@
 import { handleX402CapabilityExecution } from '../src/agent-economy/x402/middleware.js';
-import { JsonValidatePostgresAdapter } from '../src/agent-economy/jsonValidatePostgres.js';
+import { JsonValidatePostgresAdapter, type X402ExecutionStore } from '../src/agent-economy/jsonValidatePostgres.js';
+import { createJsonValidateFencedStore } from '../src/agent-economy/jsonValidateNonceFence.js';
+import { getAgentEconomyStore } from '../src/agent-economy/store.js';
+import { isAddress } from 'viem';
 import { X402_SERVICE_PATHS, getX402Price } from '../src/agent-economy/x402/pricing.js';
 import { getX402Readiness } from '../src/agent-economy/x402/readiness.js';
 import { parseBody, sendJson } from './v1/_helper.js';
@@ -24,8 +27,45 @@ export default async function handler(req: any, res: any) {
   const isJsonValidate = path === X402_SERVICE_PATHS.gxeon_json_validate_v1;
   const isolatedPreview = process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'feat/json-validate-postgres-migration-blueprint';
-  let executionStore: JsonValidatePostgresAdapter | undefined;
+  let executionStore: X402ExecutionStore | undefined;
+  let pilotBuyer: string | undefined;
+  const isProductionPilot = path === '/x402/json-validate-pilot';
   let resourceOrigin = ORIGIN;
+  if (isProductionPilot) {
+    if (process.env.VERCEL_ENV !== 'production' || process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT !== 'true') {
+      sendJson(res, 503, { error: 'CONTROLLED_PILOT_DISABLED' });
+      return;
+    }
+    try {
+      const postgres = new JsonValidatePostgresAdapter({ commercialPilot: true });
+      await postgres.health();
+      const capacity = await postgres.pilotHealth();
+      const readiness = await getX402Readiness();
+      const buyer = process.env.JSON_VALIDATE_PILOT_BUYER_ADDRESS?.trim() ?? '';
+      if (!readiness.enabled || !isAddress(buyer) || buyer.toLowerCase() === readiness.payTo.toLowerCase()) {
+        sendJson(res, 503, { error: 'CONTROLLED_PILOT_PREREQUISITES' });
+        return;
+      }
+      // Verify evidence RPC and global nonce index availability before quoting.
+      await postgres.cashEvidence(1);
+      const globalNonce = getAgentEconomyStore();
+      await globalNonce.getX402PaymentIntent('json_validate_pilot_readiness_probe');
+      if (req.method === 'GET' && requestUrl.searchParams.get('health') === '1') {
+        sendJson(res, 200, { databaseReady: true, paymentReady: capacity.remaining > 0, capacity, amountUsdc: 0.01, network: 'eip155:8453', cashEngineAcceptance: 'NOT_VERIFIED' });
+        return;
+      }
+      const signed = Object.entries(req.headers ?? {}).some(([k,v]) => k.toLowerCase() === 'payment-signature' && typeof v === 'string');
+      if (!signed && capacity.remaining <= 0) {
+        sendJson(res, 503, { error: 'CONTROLLED_PILOT_LIMIT_REACHED' });
+        return;
+      }
+      executionStore = createJsonValidateFencedStore(postgres, globalNonce);
+      pilotBuyer = buyer;
+    } catch {
+      sendJson(res, 503, { error: 'CONTROLLED_PILOT_UNAVAILABLE' });
+      return;
+    }
+  }
   if (isolatedPreview && !isJsonValidate) {
     sendJson(res, 503, { error: 'JSON_VALIDATE_PILOT_SCOPE_ONLY' });
     return;
@@ -65,8 +105,9 @@ export default async function handler(req: any, res: any) {
         return;
       }
       try {
-        executionStore = new JsonValidatePostgresAdapter();
-        await executionStore.health();
+        const postgres = new JsonValidatePostgresAdapter();
+        await postgres.health();
+        executionStore = createJsonValidateFencedStore(postgres, getAgentEconomyStore());
         const host = process.env.VERCEL_URL ?? '';
         if (!/^[a-z0-9-]+\.vercel\.app$/.test(host)) throw new Error('PREVIEW_ORIGIN_UNAVAILABLE');
         resourceOrigin = 'https://' + host;
@@ -82,7 +123,7 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const service = Object.entries(X402_SERVICE_PATHS).find(([, route]) => route === path);
+  const service = isProductionPilot ? ['gxeon_json_validate_v1', path] : Object.entries(X402_SERVICE_PATHS).find(([, route]) => route === path);
   if (!service) {
     sendJson(res, 404, { error: 'ENDPOINT_NOT_FOUND', availableEndpoints: Object.values(X402_SERVICE_PATHS) });
     return;
@@ -95,6 +136,7 @@ export default async function handler(req: any, res: any) {
       headers: req.headers,
       resourceUrl: resourceOrigin + path,
       ...(executionStore ? { executionStore } : {}),
+      ...(pilotBuyer ? { pilotBuyer } : {}),
     });
     sendJson(res, result.statusCode, result.body, result.headers);
   } catch {
