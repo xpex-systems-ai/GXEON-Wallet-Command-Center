@@ -1,6 +1,7 @@
 import { handleX402CapabilityExecution } from '../src/agent-economy/x402/middleware.js';
 import { JsonValidatePostgresAdapter, type X402ExecutionStore } from '../src/agent-economy/jsonValidatePostgres.js';
 import { createJsonValidateFencedStore } from '../src/agent-economy/jsonValidateNonceFence.js';
+import { handleJsonValidateCashFeed } from '../src/agent-economy/jsonValidateCashFeed.js';
 import { getAgentEconomyStore } from '../src/agent-economy/store.js';
 import { isAddress } from 'viem';
 import { X402_SERVICE_PATHS, getX402Price } from '../src/agent-economy/x402/pricing.js';
@@ -27,6 +28,13 @@ export default async function handler(req: any, res: any) {
   const isJsonValidate = path === X402_SERVICE_PATHS.gxeon_json_validate_v1;
   const isolatedPreview = process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'feat/json-validate-postgres-migration-blueprint';
+  if (path === '/x402/json-validate-cash-evidence') {
+    if (process.env.VERCEL_ENV !== 'production' && !isolatedPreview) {
+      sendJson(res, 404, { error: 'ENDPOINT_NOT_FOUND' });
+      return;
+    }
+    return handleJsonValidateCashFeed(req, res, requestUrl);
+  }
   let executionStore: X402ExecutionStore | undefined;
   let pilotBuyer: string | undefined;
   const isProductionPilot = path === '/x402/json-validate-pilot';
