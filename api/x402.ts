@@ -9,8 +9,19 @@ const ORIGIN = 'https://gxeon-wallet-command-center.vercel.app';
 export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
   const requestUrl = new URL(req.url, ORIGIN);
-  const isJsonValidate = requestUrl.searchParams.get('path') === 'json-validate' ||
-    requestUrl.pathname === '/x402/json-validate';
+  // Resolve the resource once. A conflicting rewrite/query must never pass
+  // the JSON-only payment gate and then dispatch another paid capability.
+  const suffixes = requestUrl.searchParams.getAll('path');
+  const suffix = suffixes[0];
+  const directPath = requestUrl.pathname.startsWith('/x402/') ? requestUrl.pathname : null;
+  const rewrittenPath = suffix ? '/x402/' + suffix : null;
+  if (suffixes.length > 1 || (suffix !== undefined && !/^[a-z0-9-]+$/.test(suffix)) ||
+      (directPath && rewrittenPath && directPath !== rewrittenPath)) {
+    sendJson(res, 400, { error: 'AMBIGUOUS_RESOURCE_PATH' });
+    return;
+  }
+  const path = rewrittenPath ?? requestUrl.pathname;
+  const isJsonValidate = path === X402_SERVICE_PATHS.gxeon_json_validate_v1;
   const isolatedPreview = process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'feat/json-validate-postgres-migration-blueprint';
   let executionStore: JsonValidatePostgresAdapter | undefined;
@@ -71,9 +82,6 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const url = new URL(req.url, ORIGIN);
-  const suffix = url.searchParams.get('path');
-  const path = suffix ? '/x402/' + suffix : url.pathname;
   const service = Object.entries(X402_SERVICE_PATHS).find(([, route]) => route === path);
   if (!service) {
     sendJson(res, 404, { error: 'ENDPOINT_NOT_FOUND', availableEndpoints: Object.values(X402_SERVICE_PATHS) });
