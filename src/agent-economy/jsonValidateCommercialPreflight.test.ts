@@ -121,6 +121,15 @@ describe('JSON Validate commercial preflight', () => {
     expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
+  it('never settles a real payment from the migration Preview even if the flag is on', async () => {
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
+    const res = response();
+    await handler({ method: 'POST', url: '/x402/json-validate', headers: { 'payment-signature': 'synthetic' } }, res);
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body).error).toBe('JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY');
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
   it('does not issue a charge while the pilot is disabled', async () => {
     const res = response();
     await handler({ method: 'POST', url: '/x402/json-validate', headers: {} }, res);
