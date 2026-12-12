@@ -34,6 +34,28 @@ describe('JsonValidatePostgresAdapter', () => {
     })).not.toThrow();
   });
 
+  it('requires a separate explicitly approved Production project', () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const config = { url: 'https://dujwusbdlsszfjbqifzo.supabase.co', secretKey: 'sb_secret_test' };
+    vi.stubEnv('JSON_VALIDATE_PRODUCTION_PROJECT_REF', '');
+    expect(() => new JsonValidatePostgresAdapter(config)).toThrow('JSON_VALIDATE_PRODUCTION_PROJECT_NOT_APPROVED');
+    vi.stubEnv('JSON_VALIDATE_PRODUCTION_PROJECT_REF', 'dujwusbdlsszfjbqifzo');
+    expect(() => new JsonValidatePostgresAdapter(config)).toThrow('JSON_VALIDATE_PRODUCTION_PROJECT_NOT_APPROVED');
+    vi.stubEnv('JSON_VALIDATE_PRODUCTION_PROJECT_REF', 'abcdefghijklmnopqrst');
+    expect(() => new JsonValidatePostgresAdapter(config)).toThrow('JSON_VALIDATE_SUPABASE_URL_INVALID');
+    expect(() => new JsonValidatePostgresAdapter({
+      ...config, url: 'https://abcdefghijklmnopqrst.supabase.co',
+    })).not.toThrow();
+  });
+
+  it('does not permit a Production project from Preview even with the Production ref present', () => {
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('JSON_VALIDATE_PRODUCTION_PROJECT_REF', 'abcdefghijklmnopqrst');
+    expect(() => new JsonValidatePostgresAdapter({
+      url: 'https://abcdefghijklmnopqrst.supabase.co', secretKey: 'sb_secret_test',
+    })).toThrow('JSON_VALIDATE_SUPABASE_URL_INVALID');
+  });
+
   it('uses authenticated server RPC and preserves intent idempotency fields', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ id: 'intent-1', request_hash: 'hash-1' }), { status: 200 }),
