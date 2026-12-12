@@ -33,7 +33,7 @@ export interface JsonValidatePostgresConfig {
 /**
  * Server-only PostgreSQL persistence boundary for JSON Validate.
  * Uses narrowly scoped Supabase RPCs; never import this module into browser code.
- * The secret key must be unique to the Preview project and stored server-side only.
+ * The secret key must belong to the approved environment-specific project and remain server-side only.
  */
 export class JsonValidatePostgresAdapter implements X402ExecutionStore {
   private readonly url: string;
@@ -56,11 +56,20 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
     } catch {
       throw new Error('JSON_VALIDATE_SUPABASE_URL_INVALID');
     }
+    // Production must never use the migration Preview database. Pin the
+    // separately approved project ref before any server credential is sent.
+    const previewRef = 'dujwusbdlsszfjbqifzo';
+    const production = process.env.VERCEL_ENV === 'production';
+    const productionRef = process.env.JSON_VALIDATE_PRODUCTION_PROJECT_REF?.trim() ?? '';
+    if (production && (!/^[a-z0-9]{20}$/.test(productionRef) || productionRef === previewRef)) {
+      throw new Error('JSON_VALIDATE_PRODUCTION_PROJECT_NOT_APPROVED');
+    }
+    const approvedHost = (production ? productionRef : previewRef) + '.supabase.co';
     if (endpoint.protocol !== 'https:' ||
         !/^[a-z0-9]+\.supabase\.co$/.test(endpoint.hostname) ||
         endpoint.username || endpoint.password || endpoint.port ||
         endpoint.pathname !== '/' || endpoint.search || endpoint.hash ||
-        (!config.fetchImpl && endpoint.hostname !== 'dujwusbdlsszfjbqifzo.supabase.co')) {
+        ((production || !config.fetchImpl) && endpoint.hostname !== approvedHost)) {
       throw new Error('JSON_VALIDATE_SUPABASE_URL_INVALID');
     }
     this.url = endpoint.origin;
