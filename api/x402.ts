@@ -44,6 +44,13 @@ export default async function handler(req: any, res: any) {
       sendJson(res, 503, { error: 'CONTROLLED_PILOT_DISABLED' });
       return;
     }
+    // Do not accept new funds if the independent consumer cannot even
+    // authenticate to the evidence export. This is necessary, not sufficient,
+    // for Cash Engine acceptance.
+    if ((process.env.JSON_VALIDATE_CASH_EVIDENCE_TOKEN?.trim().length ?? 0) < 32) {
+      sendJson(res, 503, { error: 'CONTROLLED_PILOT_EVIDENCE_NOT_CONFIGURED' });
+      return;
+    }
     try {
       const postgres = new JsonValidatePostgresAdapter({ commercialPilot: true });
       await postgres.health();
