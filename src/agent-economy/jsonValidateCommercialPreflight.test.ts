@@ -112,6 +112,20 @@ describe('JSON Validate commercial preflight', () => {
     expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
+  it('blocks the enabled production pilot before any database or payment call when evidence auth is missing', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
+    for (const token of ['', 'short', ' '.repeat(40)]) {
+      vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
+      const res = response();
+      await handler({ method: 'POST', url: '/x402/json-validate-pilot', headers: {} }, res);
+      expect(res.statusCode).toBe(503);
+      expect(JSON.parse(res.body).error).toBe('CONTROLLED_PILOT_EVIDENCE_NOT_CONFIGURED');
+    }
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+
   it('never opens the production pilot from Preview even when the flag is true', async () => {
     vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
     const res = response();
