@@ -22,8 +22,9 @@ Use nextCursor only to traverse a single scan (revenue IDs are not guaranteed to
 ## Release gates
 
 - Confirm the exact GitHub SHA has successful CI and Vercel build.
-- In the existing Vercel project configure a dedicated Supabase server secret for the production target, not the Preview key. Keep JSON_VALIDATE_POSTGRES_PAYMENT_PILOT=false.
-- Configure the separate Cash Engine evidence token and validate the private HTTP endpoint using an authorized consumer; do not print credentials.
+- In the existing Vercel project configure `JSON_VALIDATE_PRODUCTION_PROJECT_REF` with an independently approved Production Supabase project ref, plus its matching `JSON_VALIDATE_SUPABASE_URL` and dedicated server secret, scoped to Production only. The adapter rejects the Preview project in Production and rejects a mismatching host before sending any credential. Keep `JSON_VALIDATE_POSTGRES_PAYMENT_PILOT=false`.
+- Verify the legacy global nonce index and treasury proof dependencies: they still use `getAgentEconomyStore()` (Firestore in deployed environments). This branch is not a GCP-independent cutover. Do not remove the legacy fence until a shared durable replacement and cross-route replay tests are approved.
+- Configure the separate Cash Engine evidence token and validate the private HTTP endpoint using an authorized consumer; do not print credentials. The production pilot now refuses requests when this token is missing or too short. Token presence is not proof of consumer acceptance.
 - Confirm the official Cash Engine Base recipient configuration and reconciliation consumer access.
 - Obtain the external buyer's public Base address and agreement to the test. Configure JSON_VALIDATE_PILOT_BUYER_ADDRESS only after confirmation.
 - Stage a production-target build with the pilot disabled; verify existing endpoints and private feed, then approve the controlled pilot. Never turn on a Preview payment switch to bypass a failed production gate.
@@ -33,3 +34,7 @@ Use nextCursor only to traverse a single scan (revenue IDs are not guaranteed to
 The old public route remains at its original price until outstanding authorizations are reconciled and a separate cutover is approved. Historical receipts retain their original amounts.
 
 Historical Lumi Trades transfer is a candidate, not a reconciled receipt. No actual payment or production enablement is implied by this document.
+
+## Mission 7.8.18 — observed release blockers (2026-12-11)
+
+Baseline commit 88c0915: CI runs 48856813499 and 48856813579 succeeded; Vercel Preview deployment dpl_2sicbQkNhpKjVPFbnqo3w1B81KNx READY; GET health returned 200 with paymentReady=false and TREASURY_NOT_CONFIGURED. Preview SQL reported schema 20261211183000, RLS enabled, 0/10 reservations, zero settlements and revenue rows. Official Cash Engine reported zero receipts, no Base recipient. Production Supabase server key, dedicated evidence token, approved production project ref and buyer address were absent in Vercel environment metadata. No credentials were decrypted. The Primary Supabase account has a Preview project and an evidence portfolio project; neither has been approved here as the production JSON Validate database. No funds moved, no merge, no production deployment or database changes. The new fixes require their own CI and Preview verification.
