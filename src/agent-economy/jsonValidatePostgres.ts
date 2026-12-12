@@ -42,6 +42,10 @@ export class JsonValidatePostgresAdapter implements X402ExecutionStore {
   private readonly commercialPilot: boolean;
 
   constructor(config: JsonValidatePostgresConfig = {}) {
+    // No privileged adapter in deployed Preview, including injected fetches.
+    if (process.env.VERCEL_ENV === 'preview') {
+      throw new Error('JSON_VALIDATE_PREVIEW_DATABASE_ACCESS_DISABLED');
+    }
     this.url = (config.url ?? process.env.JSON_VALIDATE_SUPABASE_URL ?? '').replace(/\/$/, '');
     this.secretKey = config.secretKey ?? process.env.JSON_VALIDATE_SUPABASE_SECRET_KEY ?? '';
     this.fetchImpl = config.fetchImpl ?? fetch;

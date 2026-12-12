@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import handler from '../../api/x402.js';
 import { JsonValidatePostgresAdapter } from './jsonValidatePostgres.js';
+import { probeOfficialJsonValidateBinding } from './jsonValidateOfficialBinding.js';
 import { getX402Readiness } from './x402/readiness.js';
 import { handleX402CapabilityExecution } from './x402/middleware.js';
 
 vi.mock('./jsonValidatePostgres.js', () => ({
   JsonValidatePostgresAdapter: vi.fn(),
 }));
+vi.mock('./jsonValidateOfficialBinding.js', () => ({ probeOfficialJsonValidateBinding: vi.fn() }));
 vi.mock('./x402/readiness.js', () => ({ getX402Readiness: vi.fn() }));
 vi.mock('./x402/middleware.js', () => ({ handleX402CapabilityExecution: vi.fn() }));
 
@@ -27,6 +29,7 @@ describe('JSON Validate commercial preflight', () => {
   });
   afterEach(() => vi.unstubAllEnvs());
   it('requires a dedicated token before reading financial evidence', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
     vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', 't'.repeat(40));
     for (const authorization of [undefined, 'Bearer wrong']) {
       const res = response();
@@ -36,6 +39,7 @@ describe('JSON Validate commercial preflight', () => {
     expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
   });
   it('returns only authenticated read-only evidence, never an acceptance claim', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
     const token = 't'.repeat(40);
     vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
     const page = { serviceId: 'gxeon_json_validate_v1', source: 'json_validate_postgresql',
@@ -53,6 +57,7 @@ describe('JSON Validate commercial preflight', () => {
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
   it('rejects invalid pagination and write methods without touching the store', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
     const token = 't'.repeat(40);
     vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
     for (const [method, suffix, status] of [['GET','?limit=101',400],['GET','?limit=1&limit=2',400],['POST','',405]] as const) {
@@ -64,6 +69,7 @@ describe('JSON Validate commercial preflight', () => {
     expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
   });
   it('fails closed when the evidence source is unavailable', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
     const token = 't'.repeat(40);
     vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
     vi.mocked(JsonValidatePostgresAdapter).mockImplementation(function() {
@@ -74,11 +80,39 @@ describe('JSON Validate commercial preflight', () => {
     expect(res.statusCode).toBe(503);
     expect(JSON.parse(res.body)).toEqual({ error: 'EVIDENCE_SOURCE_UNAVAILABLE' });
   });
-  it('reports database healthy without claiming payment readiness', async () => {
+  it('routes Production health only to the official read-only binding', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.mocked(probeOfficialJsonValidateBinding).mockResolvedValue({
+      databaseReady: true, paymentReady: false, binding: 'OFFICIAL_READ_ONLY',
+    });
     const res = response();
     await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: true, paymentReady: false, paymentPrerequisite: 'TREASURY_NOT_CONFIGURED', amountAtomic: '1000', amountUsdc: 0.001 });
+    expect(JSON.parse(res.body)).toEqual({ databaseReady: true, paymentReady: false, binding: 'OFFICIAL_READ_ONLY' });
+    expect(probeOfficialJsonValidateBinding).toHaveBeenCalledOnce();
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(getX402Readiness).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+  it('reports Production authentication failure without financial fallback', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.mocked(probeOfficialJsonValidateBinding).mockResolvedValue({
+      databaseReady: false, paymentReady: false, binding: 'BLOCKED', diagnostic: 'SERVER_CREDENTIAL_MISSING',
+    });
+    const res = response();
+    await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: false, paymentReady: false, diagnostic: 'SERVER_CREDENTIAL_MISSING' });
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+  });
+  it('blocks Preview evidence even with a configured token', async () => {
+    const token = 't'.repeat(40);
+    vi.stubEnv('JSON_VALIDATE_CASH_EVIDENCE_TOKEN', token);
+    const res = response();
+    await handler({ method: 'GET', url: '/x402/json-validate-cash-evidence', headers: { authorization: 'Bearer ' + token } }, res);
+    expect(res.statusCode).toBe(404);
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
   });
   it('does not expose another service through the isolated migration branch', async () => {
     const res = response();
@@ -150,10 +184,24 @@ describe('JSON Validate commercial preflight', () => {
     expect(res.statusCode).toBe(503);
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
-  it('does not report payment ready even with an enabled pilot flag when treasury is missing', async () => {
+  it('blocks Preview health and payment paths on any branch even with pilot flag on', async () => {
     vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
-    const res = response();
-    await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
-    expect(JSON.parse(res.body)).toMatchObject({ databaseReady: true, paymentReady: false, paymentRuntime: 'BLOCKED_PAYMENT_PREREQUISITES' });
+    for (const branch of ['feat/json-validate-postgres-migration-blueprint', 'another-preview']) {
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
+      const res = response();
+      await handler({ method: 'GET', url: '/x402/json-validate?health=1' }, res);
+      expect(res.statusCode).toBe(503);
+      expect(JSON.parse(res.body)).toEqual({
+        databaseReady: false, paymentReady: false, binding: 'PREVIEW_OFFLINE',
+        diagnostic: 'OFFICIAL_DATABASE_ACCESS_DISABLED',
+      });
+      const post = response();
+      await handler({ method: 'POST', url: '/x402/json-validate', headers: { 'payment-signature': 'synthetic' } }, post);
+      expect(post.statusCode).toBe(503);
+    }
+    expect(probeOfficialJsonValidateBinding).not.toHaveBeenCalled();
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+    expect(getX402Readiness).not.toHaveBeenCalled();
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
 });

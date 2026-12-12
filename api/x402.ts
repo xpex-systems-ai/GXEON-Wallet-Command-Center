@@ -38,7 +38,7 @@ export default async function handler(req: any, res: any) {
     return;
   }
   if (path === '/x402/json-validate-cash-evidence') {
-    if (process.env.VERCEL_ENV !== 'production' && !isolatedPreview) {
+    if (process.env.VERCEL_ENV !== 'production') {
       sendJson(res, 404, { error: 'ENDPOINT_NOT_FOUND' });
       return;
     }
@@ -94,37 +94,20 @@ export default async function handler(req: any, res: any) {
     sendJson(res, 503, { error: 'JSON_VALIDATE_PILOT_SCOPE_ONLY' });
     return;
   }
-  if (isolatedPreview && isJsonValidate) {
-    // Never settle a real payment through the legacy store in this migration Preview.
+  if (process.env.VERCEL_ENV === 'preview' && isJsonValidate) {
+    // All deployed Previews are non-financial. No official database or Treasury
+    // access, even when an old Preview credential is still configured.
     if (req.method === 'GET' && requestUrl.searchParams.get('health') === '1') {
-      try {
-        const health = await new JsonValidatePostgresAdapter().health();
-        const pilotEnabled = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true';
-        const readiness = await getX402Readiness();
-        const price = getJsonValidatePilotPrice();
-        sendJson(res, 200, {
-          ...health,
-          databaseReady: true,
-          paymentReady: false,
-          paymentRuntime: !pilotEnabled ? 'BLOCKED_PENDING_COMMERCIAL_ACCEPTANCE' : !readiness.enabled ? 'BLOCKED_PAYMENT_PREREQUISITES' : 'BLOCKED_PREVIEW_NO_REAL_SETTLEMENT',
-          paymentPrerequisite: readiness.enabled ? 'READY' : readiness.error,
-          network: 'eip155:8453',
-          currency: 'USDC',
-          amountAtomic: price.amountAtomic,
-          amountUsdc: price.amountUsdc,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : '';
-        const status = /^JSON_VALIDATE_POSTGRES_RPC_JSON_VALIDATE_RUNTIME_HEALTH_FAILED_(\d{3})$/.exec(message)?.[1];
-        const diagnostic = status === '404' ? 'RPC_NOT_FOUND' : status === '401' || status === '403' ? 'RPC_AUTH_FAILED' : status ? 'RPC_HTTP_ERROR' : message === 'JSON_VALIDATE_POSTGRES_SCHEMA_NOT_READY' ? 'SCHEMA_INCOMPLETE' : message === 'JSON_VALIDATE_POSTGRES_NOT_CONFIGURED' ? 'CONFIG_MISSING' : 'CONNECTION_OR_CONFIG_ERROR';
-        sendJson(res, 503, { error: 'JSON_VALIDATE_POSTGRES_NOT_READY', diagnostic, paymentRuntime: 'BLOCKED' });
-      }
+      sendJson(res, 503, {
+        databaseReady: false,
+        paymentReady: false,
+        binding: 'PREVIEW_OFFLINE',
+        diagnostic: 'OFFICIAL_DATABASE_ACCESS_DISABLED',
+      });
       return;
     }
     if (req.method === 'POST') {
-      // This branch is a migration sandbox. Only the bounded, buyer-restricted
-      // production pilot may settle external funds, even if a Preview flag is misconfigured.
-      sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Real payments are disabled in this migration Preview.' });
+      sendJson(res, 503, { error: 'JSON_VALIDATE_PAYMENT_RUNTIME_NOT_READY', message: 'Real payments are disabled in Preview.' });
       return;
     }
   }

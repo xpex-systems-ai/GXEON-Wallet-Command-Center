@@ -48,12 +48,19 @@ describe('JsonValidatePostgresAdapter', () => {
     })).not.toThrow();
   });
 
-  it('does not permit a Production project from Preview even with the Production ref present', () => {
+  it('blocks all privileged adapters in deployed Preview before any RPC', () => {
     vi.stubEnv('VERCEL_ENV', 'preview');
     vi.stubEnv('JSON_VALIDATE_PRODUCTION_PROJECT_REF', 'abcdefghijklmnopqrst');
-    expect(() => new JsonValidatePostgresAdapter({
-      url: 'https://abcdefghijklmnopqrst.supabase.co', secretKey: 'sb_secret_test',
-    })).toThrow('JSON_VALIDATE_SUPABASE_URL_INVALID');
+    const fetchImpl = vi.fn<typeof fetch>();
+    for (const ref of ['dujwusbdlsszfjbqifzo', 'abcdefghijklmnopqrst']) {
+      for (const commercialPilot of [false, true]) {
+        expect(() => new JsonValidatePostgresAdapter({
+          url: 'https://' + ref + '.supabase.co', secretKey: 'sb_secret_test',
+          fetchImpl, commercialPilot,
+        })).toThrow('JSON_VALIDATE_PREVIEW_DATABASE_ACCESS_DISABLED');
+      }
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('uses authenticated server RPC and preserves intent idempotency fields', async () => {
