@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createPublicClient, http, isAddress, parseAbiItem, parseEventLogs, type Address, type Hex } from 'viem';
 import { base } from 'viem/chains';
 import { getAgentEconomyStore } from '../store.js';
+import type { X402ExecutionStore } from '../jsonValidatePostgres.js';
 import { callPayAIFacilitator } from './payaiClient.js';
 import type { X402AcceptOption, X402PaymentPayload, X402SettlementRecord, X402SettlementVerification } from './types.js';
 
@@ -63,8 +64,9 @@ type PaymentResult =
 export async function verifyX402Settlement(
   payment: X402PaymentPayload,
   requestHash: string,
+  executionStore?: X402ExecutionStore,
 ): Promise<PaymentResult> {
-  const store = getAgentEconomyStore();
+  const store = executionStore ?? getAgentEconomyStore();
   const { authorization: auth } = payment.payload;
   const settlementId = createHash('sha256').update(auth.from + ':' + auth.nonce).digest('hex');
   let intent = await store.getX402PaymentIntent(settlementId);

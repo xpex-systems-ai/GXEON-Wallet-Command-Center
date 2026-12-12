@@ -55,3 +55,10 @@ export function getX402Price(
     pricing,
   };
 }
+
+/** New PostgreSQL pilot price. Keep the legacy public x402 route unchanged until
+ * outstanding authorizations are reconciled and the production cutover is approved. */
+export const JSON_VALIDATE_PILOT_AMOUNT_ATOMIC = '1000';
+export function getJsonValidatePilotPrice() {
+  return { amountAtomic: JSON_VALIDATE_PILOT_AMOUNT_ATOMIC, amountUsdc: Number(JSON_VALIDATE_PILOT_AMOUNT_ATOMIC) / 1_000_000 };
+}
