@@ -23,7 +23,11 @@
 
 ## Important payment and execution separation
 
-Published service capabilities: JSON validation, CSV audit, public URL verification, and API health. Credit purchases use Stripe through the merchant's authorized checkout and only settle after provider verification. Actual execution requires a distinct authenticated MCP/REST endpoint, a legitimate buyer API key and sufficient settled credits. Public discovery is not a payment gateway. Wallet balances are not seller revenue. x402 treasury settlement is **not** currently enabled. Do not request or send wallet private keys.
+Published service capabilities: JSON validation, CSV audit, public URL verification, and API health. Credit purchases use Stripe through the merchant's authorized checkout and only settle after provider verification. Prepaid execution requires a distinct authenticated MCP/REST endpoint, a legitimate buyer API key and sufficient settled credits. Public discovery is not a payment gateway. Wallet balances are not seller revenue. Never request or send wallet private keys.
+
+## JSON Validate via x402 on Base
+
+Check [payment methods](https://gxeon-wallet-command-center.vercel.app/v1/payment-methods) and [offers](https://gxeon-wallet-command-center.vercel.app/v1/offers) before signing. The [x402 manifest](https://gxeon-wallet-command-center.vercel.app/.well-known/x402.json) lists the public route. POST the [OpenAPI example](https://gxeon-wallet-command-center.vercel.app/openapi.json) to https://gxeon-wallet-command-center.vercel.app/x402/json-validate without payment for a free 402 quote. Verify the recipient, asset, network and amount independently. Only sign with authorization. Base finality may take several minutes. For a retryable 503, wait for Retry-After and resend the identical body and PAYMENT-SIGNATURE. Never authorize a second transfer for a pending delivery. A delivered response includes a result, receipt and PAYMENT-RESPONSE. CSV Audit is available via prepaid credits. Its x402 route accepts only recovery of existing payment intents.
 
 ## Security
 

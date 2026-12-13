@@ -121,6 +121,17 @@ describe('JSON Validate commercial preflight', () => {
     expect(JSON.parse(res.body).error).toBe('JSON_VALIDATE_PILOT_SCOPE_ONLY');
     expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
   });
+  it('blocks signed CSV recovery on every deployed Preview branch', async () => {
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'fix/mission-009-postgres-convergence');
+    for (const url of ['/x402/csv-audit', '/api/x402?path=csv-audit']) {
+      const res = response();
+      await handler({ method: 'POST', url, headers: { 'payment-signature': 'synthetic' } }, res);
+      expect(res.statusCode).toBe(503);
+      expect(JSON.parse(res.body).error).toBe('JSON_VALIDATE_PILOT_SCOPE_ONLY');
+    }
+    expect(handleX402CapabilityExecution).not.toHaveBeenCalled();
+    expect(JsonValidatePostgresAdapter).not.toHaveBeenCalled();
+  });
   it('rejects conflicting path aliases before any payment or store call', async () => {
     vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
     for (const url of [

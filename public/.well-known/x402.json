@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "resources": [
+    "https://gxeon-wallet-command-center.vercel.app/x402/json-validate"
+  ],
+  "instructions": "POST the example from /openapi.json without a signature for a free quote. Verify live PAYMENT-REQUIRED terms. On SETTLEMENT_PENDING or DELIVERY_UNAVAILABLE retry the same body and signature after Retry-After. Never pay twice."
+}

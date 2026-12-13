@@ -5,7 +5,7 @@ import { createJsonValidateFencedStore } from '../src/agent-economy/jsonValidate
 import { handleJsonValidateCashFeed } from '../src/agent-economy/jsonValidateCashFeed.js';
 import { getAgentEconomyStore } from '../src/agent-economy/store.js';
 import { isAddress } from 'viem';
-import { X402_SERVICE_PATHS, getJsonValidatePilotPrice } from '../src/agent-economy/x402/pricing.js';
+import { X402_SERVICE_PATHS, X402_RECOVERY_PATHS, getJsonValidatePilotPrice } from '../src/agent-economy/x402/pricing.js';
 import { getX402Readiness } from '../src/agent-economy/x402/readiness.js';
 import { parseBody, sendJson } from './v1/_helper.js';
 
@@ -27,8 +27,6 @@ export default async function handler(req: any, res: any) {
   }
   const path = rewrittenPath ?? requestUrl.pathname;
   const isJsonValidate = path === X402_SERVICE_PATHS.gxeon_json_validate_v1;
-  const isolatedPreview = process.env.VERCEL_ENV === 'preview' &&
-    process.env.VERCEL_GIT_COMMIT_REF === 'feat/json-validate-postgres-migration-blueprint';
   // Operator-approved official project: only a non-financial health probe.
   // The financial adapter's separate-project guard remains unchanged.
   if (process.env.VERCEL_ENV === 'production' && isJsonValidate &&
@@ -90,7 +88,7 @@ export default async function handler(req: any, res: any) {
       return;
     }
   }
-  if (isolatedPreview && !isJsonValidate) {
+  if (process.env.VERCEL_ENV === 'preview' && !isJsonValidate) {
     sendJson(res, 503, { error: 'JSON_VALIDATE_PILOT_SCOPE_ONLY' });
     return;
   }
@@ -117,7 +115,7 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const service = isProductionPilot ? ['gxeon_json_validate_v1', path] : Object.entries(X402_SERVICE_PATHS).find(([, route]) => route === path);
+  const service = isProductionPilot ? ['gxeon_json_validate_v1', path] : Object.entries({ ...X402_SERVICE_PATHS, ...X402_RECOVERY_PATHS }).find(([, route]) => route === path);
   if (!service) {
     sendJson(res, 404, { error: 'ENDPOINT_NOT_FOUND', availableEndpoints: Object.values(X402_SERVICE_PATHS) });
     return;
@@ -134,6 +132,6 @@ export default async function handler(req: any, res: any) {
     });
     sendJson(res, result.statusCode, result.body, result.headers);
   } catch {
-    sendJson(res, 503, { error: 'PAYMENT_OR_DELIVERY_UNAVAILABLE', message: 'Retry the original request.' }, { 'Retry-After': '5' });
+    sendJson(res, 503, { error: 'PAYMENT_OR_DELIVERY_UNAVAILABLE', message: 'Retry with the identical body and payment signature. Do not pay again.', retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true } }, { 'Retry-After': '5' });
   }
 }

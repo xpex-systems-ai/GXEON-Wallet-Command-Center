@@ -4,7 +4,7 @@ import type { X402ExecutionStore } from '../jsonValidatePostgres.js';
 import { executeCsvAuditWorker, type CsvAuditInput } from '../workers/csvAuditWorker.js';
 import { executeJsonValidateWorker, type JsonValidateInput } from '../workers/jsonValidateWorker.js';
 import { getNetwork } from './networks.js';
-import { getX402Price, getJsonValidatePilotPrice, X402_SERVICE_PATHS } from './pricing.js';
+import { getX402Price, getJsonValidatePilotPrice, X402_SERVICE_PATHS, X402_RECOVERY_PATHS } from './pricing.js';
 import { createX402Receipt } from './receipt.js';
 import { describeX402Service } from './discovery.js';
 import { getX402Readiness, X402_BASE_NETWORK } from './readiness.js';
@@ -76,12 +76,18 @@ export async function handleX402CapabilityExecution(options: {
   pilotBuyer?: string;
 }): Promise<X402HandlerResult> {
   const { serviceId, input, headers, resourceUrl } = options;
-  const discovery = ACTIVE_SERVICES.includes(serviceId) ? describeX402Service(serviceId, resourceUrl) : null;
+  const retiredRoute = Object.prototype.hasOwnProperty.call(X402_RECOVERY_PATHS, serviceId);
+  const pilotIsolation = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true' && !options.pilotBuyer;
+  const recoveryOnly = retiredRoute || pilotIsolation;
+  const paused = () => pilotIsolation
+    ? response(503, { error: 'LEGACY_RECOVERY_ONLY', message: 'Only previously registered legacy authorizations can be recovered.' })
+    : response(410, { error: 'NEW_PAYMENTS_PAUSED', message: 'Only existing signed requests can be recovered. Do not send a new payment.' });
+  if (retiredRoute && !Object.keys(headers).some(key => key.toLowerCase() === 'payment-signature')) return paused();
+  const discovery = (retiredRoute || ACTIVE_SERVICES.includes(serviceId)) ? describeX402Service(serviceId, resourceUrl) : null;
   if (!discovery) {
     return response(404, { error: 'UNSUPPORTED_CAPABILITY', message: 'This capability is unavailable over x402.' });
   }
 
-  const recoveryOnly = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true' && !options.pilotBuyer;
   const readiness = await getX402Readiness();
   if (!readiness.enabled) return response(503, { error: readiness.error, message: readiness.reason });
 
@@ -103,7 +109,7 @@ export async function handleX402CapabilityExecution(options: {
     ? getPaymentPayload(signatureHeader.trim(), requirements, resourceUrl)
     : null;
   if (!payment) {
-    if (recoveryOnly) return response(503, { error: 'LEGACY_RECOVERY_ONLY', message: 'New legacy payments are paused during the controlled pilot.' });
+    if (recoveryOnly) return paused();
     const challenge: X402Challenge = {
       x402Version: 2,
       status: 402,
@@ -153,7 +159,7 @@ export async function handleX402CapabilityExecution(options: {
       ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store)
       : await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
   if (paymentResult.kind === 'newPaymentBlocked') {
-    return response(503, { error: 'LEGACY_RECOVERY_ONLY', message: 'Only previously registered legacy authorizations can be recovered.' });
+    return paused();
   }
   if (paymentResult.kind === 'pending') {
     return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');

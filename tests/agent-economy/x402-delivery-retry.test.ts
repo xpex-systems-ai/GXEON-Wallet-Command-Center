@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { getPaymentPayload } from '../../src/agent-economy/x402/settlementVerifier.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeAbiParameters, encodeEventTopics, parseAbiItem, type Hex } from 'viem';
 import { getAgentEconomyStore, resetAgentEconomyStoreForTesting } from '../../src/agent-economy/store.js';
@@ -63,16 +65,26 @@ describe('x402 recovery after delayed Base finality', () => {
     const expected = discovery.extensions.bazaar.info;
     const request = { serviceId, resourceUrl, input: expected.input.body };
     const unpaid = await handleX402CapabilityExecution({ ...request, headers: {} });
-    expect(unpaid.statusCode).toBe(402);
-    const challenge = JSON.parse(Buffer.from(unpaid.headers['PAYMENT-REQUIRED'], 'base64').toString());
-    expect(challenge).toEqual(unpaid.body);
-    expect(challenge.extensions).toEqual(discovery.extensions);
+    const recovery = serviceId === 'gxeon_csv_audit_v1';
+    const quote = recovery ? await handleX402CapabilityExecution({
+      serviceId: 'gxeon_json_validate_v1', resourceUrl: origin + '/x402/json-validate',
+      input: { payload: {} }, headers: {},
+    }) : unpaid;
+    expect(quote.statusCode).toBe(402);
+    const challenge = JSON.parse(Buffer.from(quote.headers['PAYMENT-REQUIRED'], 'base64').toString());
+    expect(challenge).toEqual(quote.body);
+    if (recovery) {
+      expect(unpaid.statusCode).toBe(410);
+      expect(unpaid.headers['PAYMENT-REQUIRED']).toBeUndefined();
+    } else {
+      expect(challenge.extensions).toEqual(discovery.extensions);
+    }
     expect(challenge.accepts[0]).toMatchObject({ amount: '10000', payTo, network: 'eip155:8453' });
 
     const now = Math.floor(Date.now() / 1000);
     const signature = Buffer.from(JSON.stringify({
       x402Version: 2,
-      resource: challenge.resource,
+      resource: discovery.resource,
       accepted: challenge.accepts[0],
       extensions: { fakeBuyerExtension: {} },
       payload: {
@@ -85,6 +97,20 @@ describe('x402 recovery after delayed Base finality', () => {
     })).toString('base64');
     const headers = { 'PAYMENT-SIGNATURE': signature };
     const retry = () => handleX402CapabilityExecution({ ...request, headers });
+    if (recovery) {
+      // A new, well-formed authorization on the retired route must never be submitted.
+      expect((await retry()).statusCode).toBe(410);
+      expect(mocks.facilitator).not.toHaveBeenCalled();
+      expect(mocks.getChainId).not.toHaveBeenCalled();
+      const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+      const payment = getPaymentPayload(signature, challenge.accepts[0], resourceUrl)!;
+      const inputHash = hash(JSON.stringify(request.input));
+      await store.reserveX402PaymentIntent({
+        id: hash(payer + ':' + nonce),
+        requestHash: hash(JSON.stringify([serviceId, inputHash, payment])),
+        firstBlock: '41',
+      });
+    }
     const pending = await retry();
     expect(pending.statusCode).toBe(503);
     expect(pending.headers['Retry-After']).toBe('30');
@@ -93,8 +119,8 @@ describe('x402 recovery after delayed Base finality', () => {
       retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
     });
     expect(await store.listMachineRevenue()).toHaveLength(0);
-    expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(['verify', 'settle']);
-    expect(mocks.facilitator.mock.calls[1][1].extensions).toEqual(discovery.extensions);
+    expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
+    if (!recovery) expect(mocks.facilitator.mock.calls[1][1].extensions).toEqual(discovery.extensions);
 
     const txLog = {
       blockHash, blockNumber: 42n, transactionHash: txHash, transactionIndex: 0,
@@ -144,7 +170,7 @@ describe('x402 recovery after delayed Base finality', () => {
       ...request, input: { ...request.input, changed: true }, headers,
     });
     expect(differentRequest.statusCode).toBe(409);
-    expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(['verify', 'settle']);
+    expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
     const revenue = await store.listMachineRevenue();
     expect(revenue).toHaveLength(1);
     expect(revenue[0]).toMatchObject({

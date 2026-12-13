@@ -94,7 +94,7 @@ Production purchase/execution currently has two active BRL rails:
 - Stripe LIVE direct service checkout.
 - Stripe LIVE prepaid credit packs from BRL 0.99.
 
-The live x402 status is available at `GET /v1/payment-methods`. When enabled, the Base USDC pilot serves `POST /x402/json-validate` and `POST /x402/csv-audit` for 0.01 USDC per call, paid to the verified treasury. The receiving wallet stays non-custodial. PayAI verifies and submits the buyer's signed x402 payment, and GXEON checks the finalized Base transaction before it records delivery and revenue together.
+The live x402 status is available at `GET /v1/payment-methods`. When enabled, the Base USDC pilot serves `POST /x402/json-validate` for 0.01 USDC per call, paid to the verified treasury. CSV Audit remains available through prepaid credits. The CSV x402 route only recovers existing signed requests. The receiving wallet stays non-custodial. PayAI verifies and submits the buyer's signed x402 payment, and GXEON checks the finalized Base transaction before it records delivery and revenue together.
 
 Start with the normal task input and read the `PAYMENT-REQUIRED` header. Retry the same input with the buyer's x402 v2 `PAYMENT-SIGNATURE` header. If the API reports `SETTLEMENT_PENDING`, follow `Retry-After` and reuse the same input and signature while the transaction finalizes. A successful response includes the result, a `receipt` with `jobId`, `txHash`, and `resultHash`, and a `PAYMENT-RESPONSE` header. Repeating a delivered request with the original input and authorization returns the same receipt.
 
@@ -109,3 +109,9 @@ Use the API Key ID and API Key Secret from the [PayAI merchant dashboard](https:
 Check `facilitatorCredentialSource` and `facilitatorAuthentication` in the x402 entry of `GET /v1/payment-methods`. With neither variable set at the active source, `wallet` uses the PayAI allowance associated with the receiving address. A valid local key pair reports `merchant_configured`; PayAI checks whether it recognizes the key on the first authenticated payment request. Set both values together to avoid pausing x402 during configuration.
 
 To move the keys back to Vercel, add both Production secrets there, remove `GXEON_PAYAI_EDGE_URL`, and redeploy. The receiving address is the verified Base treasury in either configuration.
+
+## Check the live JSON Validate integration
+
+Run `node scripts/check-lumiere.mjs` with Node 20+ to verify both public manifests, the live offer, the unsigned Base USDC quotation and the retirement of new CSV x402 payments. The script never signs or pays. It also reads the PayCheck grade, re-test status and recent receipt count.
+
+After a production declaration change, run `node scripts/check-lumiere.mjs --refresh` once. This sends only the public JSON Validate URL to Lumière's free declaration endpoint after the unsigned checks pass. It may queue an independent test. A successful refresh does not prove a sale. Reconcile the transaction with a delivered job, its receipt and the ledger before recognizing revenue.

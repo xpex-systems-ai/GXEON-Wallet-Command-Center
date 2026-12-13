@@ -33,6 +33,10 @@ export const X402_PRICING: Record<string, X402CapabilityPricing> = {
 
 export const X402_SERVICE_PATHS: Readonly<Record<string, string>> = {
   gxeon_json_validate_v1: '/x402/json-validate',
+};
+
+// Historical signed requests remain recoverable, never advertised as new sales.
+export const X402_RECOVERY_PATHS: Readonly<Record<string, string>> = {
   gxeon_csv_audit_v1: '/x402/csv-audit',
 };
 
