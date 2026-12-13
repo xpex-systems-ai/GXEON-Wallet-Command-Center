@@ -81,6 +81,7 @@ export async function handleX402CapabilityExecution(options: {
     return response(404, { error: 'UNSUPPORTED_CAPABILITY', message: 'This capability is unavailable over x402.' });
   }
 
+  const recoveryOnly = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true' && !options.pilotBuyer;
   const readiness = await getX402Readiness();
   if (!readiness.enabled) return response(503, { error: readiness.error, message: readiness.reason });
 
@@ -102,6 +103,7 @@ export async function handleX402CapabilityExecution(options: {
     ? getPaymentPayload(signatureHeader.trim(), requirements, resourceUrl)
     : null;
   if (!payment) {
+    if (recoveryOnly) return response(503, { error: 'LEGACY_RECOVERY_ONLY', message: 'New legacy payments are paused during the controlled pilot.' });
     const challenge: X402Challenge = {
       x402Version: 2,
       status: 402,
@@ -145,9 +147,14 @@ export async function handleX402CapabilityExecution(options: {
 
   const requestHash = createHash('sha256').update(JSON.stringify([serviceId, inputHash, payment])).digest('hex');
   // Discovery metadata can change after a payment intent has been reserved.
-  const paymentResult = options.executionStore
-    ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store)
-    : await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
+  const paymentResult = recoveryOnly
+    ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store, true)
+    : options.executionStore
+      ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store)
+      : await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
+  if (paymentResult.kind === 'newPaymentBlocked') {
+    return response(503, { error: 'LEGACY_RECOVERY_ONLY', message: 'Only previously registered legacy authorizations can be recovered.' });
+  }
   if (paymentResult.kind === 'pending') {
     return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');
   }
