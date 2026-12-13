@@ -118,6 +118,9 @@ describe('x402 recovery after delayed Base finality', () => {
     const pending = await retry();
     expect(pending.statusCode).toBe(503);
     expect(pending.headers['Retry-After']).toBe('30');
+    // Also exercise normal runtime store resolution; explicit injection must
+    // not mask a regression in the actual gateway path.
+    expect(await handleX402CapabilityExecution({ ...request, headers })).toEqual(pending);
     expect(pending.body).toMatchObject({
       error: 'SETTLEMENT_PENDING',
       retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
