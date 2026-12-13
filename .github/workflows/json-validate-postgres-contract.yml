@@ -181,11 +181,11 @@ jobs:
           grep -qx 'true' "$tmp/route_a"
           grep -q 'GLOBAL_AUTHORIZATION_CONFLICT' "$tmp/route_b"
           psql -v ON_ERROR_STOP=1 <<'SQL'
-          DO $ BEGIN
+          DO $$ BEGIN
             IF (SELECT count(*) FROM gxeon_nonce_ci.ownership WHERE id=repeat('3',64') AND owner_route='legacy_json') <> 1 THEN
               RAISE EXCEPTION 'CONCURRENT_ROUTE_WINNER_MISMATCH';
             END IF;
-          END $;
+          END $$;
           DROP SCHEMA gxeon_nonce_ci CASCADE;
           DROP ROLE gxeon_nonce_ci_executor;
           SQL
