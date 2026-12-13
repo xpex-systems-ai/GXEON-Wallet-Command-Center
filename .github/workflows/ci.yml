@@ -107,3 +107,39 @@ jobs:
             exit 1
           fi
           echo "Dependency audit thresholds passed. This is not proof of exploitability or absence of all vulnerabilities."
+
+      - name: Resolve compatible lockfile patch candidates (diagnostic only)
+        if: ${{ failure() && github.event_name == 'pull_request' && github.head_ref == 'audit/mission-013c-supply-chain' && github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for scope in root functions; do
+            source=.
+            if [ "$scope" = functions ]; then source=functions; fi
+            target="$tmp/$scope"
+            mkdir -p "$target"
+            cp "$source/package.json" "$source/package-lock.json" "$target/"
+            cp "$target/package.json" "$target/original-manifest.json"
+            cp "$target/package-lock.json" "$target/original-lock.json"
+            echo "::group::Compatible resolution proposal: $scope"
+            rc=0
+            (cd "$target" && npm audit fix --package-lock-only --ignore-scripts --no-fund --registry=https://registry.npmjs.org) || rc=$?
+            echo "Resolution exit code: $rc"
+            cmp "$target/package.json" "$target/original-manifest.json"
+            node --input-type=module - "$scope" "$target" <<'NODE'
+          import fs from 'node:fs';
+          const [scope, dir] = process.argv.slice(2);
+          const before = JSON.parse(fs.readFileSync(dir + '/original-lock.json','utf8'));
+          const after = JSON.parse(fs.readFileSync(dir + '/package-lock.json','utf8'));
+          if (JSON.stringify(before.packages['']) !== JSON.stringify(after.packages[''])) throw Error('ROOT_DEPENDENCIES_CHANGED');
+          const keys = [...new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])].sort();
+          const changes = keys.filter(k => JSON.stringify(before.packages[k]) !== JSON.stringify(after.packages[k]));
+          for (const key of changes) console.log('GXEON_LOCK_DELTA ' + JSON.stringify({scope,key,old:before.packages[key]??null,next:after.packages[key]??null}));
+          console.log('GXEON_LOCK_DELTA_COUNT ' + JSON.stringify({scope,count:changes.length}));
+          NODE
+            (cd "$target" && npm audit --package-lock-only --omit=dev --audit-level=high --registry=https://registry.npmjs.org) || true
+            echo "::endgroup::"
+          done
+
