@@ -195,7 +195,6 @@ export default async function handler(req: any, res: any) {
           billingRail: 'prepaid_credits',
           entryPack: 'PICO',
           entryPriceBrl: 0.99,
-          ...(enabled ? { unitPriceUsdc: X402_PRICING.gxeon_csv_audit_v1.unitPriceUsdc } : {}),
         },
       ],
       billingRails: [

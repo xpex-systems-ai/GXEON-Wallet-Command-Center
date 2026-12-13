@@ -3,7 +3,7 @@ import { getAgentEconomyStore } from '../store.js';
 import { executeCsvAuditWorker, type CsvAuditInput } from '../workers/csvAuditWorker.js';
 import { executeJsonValidateWorker, type JsonValidateInput } from '../workers/jsonValidateWorker.js';
 import { getNetwork } from './networks.js';
-import { getX402Price, X402_SERVICE_PATHS } from './pricing.js';
+import { getX402Price, X402_SERVICE_PATHS, X402_RECOVERY_PATHS } from './pricing.js';
 import { createX402Receipt } from './receipt.js';
 import { describeX402Service } from './discovery.js';
 import { getX402Readiness, X402_BASE_NETWORK } from './readiness.js';
@@ -73,7 +73,10 @@ export async function handleX402CapabilityExecution(options: {
   resourceUrl: string;
 }): Promise<X402HandlerResult> {
   const { serviceId, input, headers, resourceUrl } = options;
-  const discovery = ACTIVE_SERVICES.includes(serviceId) ? describeX402Service(serviceId, resourceUrl) : null;
+  const recoveryOnly = Object.prototype.hasOwnProperty.call(X402_RECOVERY_PATHS, serviceId);
+  const paused = () => response(410, { error: 'NEW_PAYMENTS_PAUSED', message: 'Only existing signed requests can be recovered. Do not send a new payment.' });
+  if (recoveryOnly && !Object.keys(headers).some(key => key.toLowerCase() === 'payment-signature')) return paused();
+  const discovery = recoveryOnly || ACTIVE_SERVICES.includes(serviceId) ? describeX402Service(serviceId, resourceUrl) : null;
   if (!discovery) {
     return response(404, { error: 'UNSUPPORTED_CAPABILITY', message: 'This capability is unavailable over x402.' });
   }
@@ -98,6 +101,7 @@ export async function handleX402CapabilityExecution(options: {
     ? getPaymentPayload(signatureHeader.trim(), requirements, resourceUrl)
     : null;
   if (!payment) {
+    if (recoveryOnly) return paused();
     const challenge: X402Challenge = {
       x402Version: 2,
       status: 402,
@@ -137,7 +141,8 @@ export async function handleX402CapabilityExecution(options: {
 
   const requestHash = createHash('sha256').update(JSON.stringify([serviceId, inputHash, payment])).digest('hex');
   // Discovery metadata can change after a payment intent has been reserved.
-  const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
+  const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, requestHash, recoveryOnly);
+  if (paymentResult.kind === 'paused') return paused();
   if (paymentResult.kind === 'pending') {
     return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');
   }

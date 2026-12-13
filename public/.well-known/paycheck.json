@@ -7,9 +7,58 @@
       "method": "POST",
       "body": {
         "payload": {
-          "id": 1
+          "ready": true
+        },
+        "schema": {
+          "type": "object",
+          "required": [
+            "ready"
+          ],
+          "properties": {
+            "ready": {
+              "type": "boolean"
+            }
+          }
         }
       }
     }
+  },
+  "tests": {
+    "/x402/json-validate": [
+      {
+        "name": "Validate a boolean field",
+        "method": "POST",
+        "body": {
+          "payload": {
+            "ready": true
+          },
+          "schema": {
+            "type": "object",
+            "required": [
+              "ready"
+            ],
+            "properties": {
+              "ready": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "expect": [
+          {
+            "path": "$.result.valid",
+            "equals": true
+          },
+          {
+            "path": "$.result.details.parsedType",
+            "equals": "object"
+          },
+          {
+            "path": "$.serviceId",
+            "equals": "gxeon_json_validate_v1"
+          }
+        ]
+      }
+    ]
   }
 }

@@ -1,5 +1,5 @@
 import { handleX402CapabilityExecution } from '../src/agent-economy/x402/middleware.js';
-import { X402_SERVICE_PATHS } from '../src/agent-economy/x402/pricing.js';
+import { X402_SERVICE_PATHS, X402_RECOVERY_PATHS } from '../src/agent-economy/x402/pricing.js';
 import { parseBody, sendJson } from './v1/_helper.js';
 
 const ORIGIN = 'https://gxeon-wallet-command-center.vercel.app';
@@ -15,7 +15,7 @@ export default async function handler(req: any, res: any) {
   const url = new URL(req.url, ORIGIN);
   const suffix = url.searchParams.get('path');
   const path = suffix ? '/x402/' + suffix : url.pathname;
-  const service = Object.entries(X402_SERVICE_PATHS).find(([, route]) => route === path);
+  const service = Object.entries({ ...X402_SERVICE_PATHS, ...X402_RECOVERY_PATHS }).find(([, route]) => route === path);
   if (!service) {
     sendJson(res, 404, { error: 'ENDPOINT_NOT_FOUND', availableEndpoints: Object.values(X402_SERVICE_PATHS) });
     return;
@@ -30,6 +30,6 @@ export default async function handler(req: any, res: any) {
     });
     sendJson(res, result.statusCode, result.body, result.headers);
   } catch {
-    sendJson(res, 503, { error: 'PAYMENT_OR_DELIVERY_UNAVAILABLE', message: 'Retry the original request.' }, { 'Retry-After': '5' });
+    sendJson(res, 503, { error: 'PAYMENT_OR_DELIVERY_UNAVAILABLE', message: 'Retry with the identical body and payment signature. Do not pay again.', retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true } }, { 'Retry-After': '5' });
   }
 }

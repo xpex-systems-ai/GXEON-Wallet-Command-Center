@@ -58,16 +58,20 @@ type PaymentResult =
   | { kind: 'delivered'; settlement: X402SettlementRecord }
   | { kind: 'invalid'; message: string }
   | { kind: 'pending' }
+  | { kind: 'paused' }
   | { kind: 'conflict' };
 
 export async function verifyX402Settlement(
   payment: X402PaymentPayload,
   requestHash: string,
+  recoveryOnly = false,
 ): Promise<PaymentResult> {
   const store = getAgentEconomyStore();
   const { authorization: auth } = payment.payload;
   const settlementId = createHash('sha256').update(auth.from + ':' + auth.nonce).digest('hex');
   let intent = await store.getX402PaymentIntent(settlementId);
+  // Never contact a facilitator or reserve a new intent for a retired route.
+  if (recoveryOnly && !intent) return { kind: 'paused' };
   if (intent && intent.requestHash !== requestHash) return { kind: 'conflict' };
   if (intent?.txHash) {
     const settlement = await store.getX402Settlement(intent.txHash);
