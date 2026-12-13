@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto';
 // Mission 012B laboratory contract. Not wired to settlement or legacy lookup.
 // Identity is not payment proof; verify the token event and transfer independently.
 function chainId(value: string): string {
-  if (!/^[1-9][0-9]{0,77}$/.test(value) || BigInt(value) >= (1n << 256n)) {
+  if (!/^[1-9][0-9]{0,77}$/.test(value) || BigInt(value).toString() !== value || BigInt(value) >= (1n << 256n)) {
     throw new Error('INVALID_CHAIN_ID');
   }
   return value;
 }
 
 function hex(value: string, bytes: number): string {
-  if (value.length !== 2 + 2 * bytes || !/^0x[0-9a-f]+$/i.test(value)) {
+  if (value.length !== 2 + 2 * bytes || !/^0x/i.test(value) || /[^0-9a-f]/i.test(value.slice(2))) {
     throw new Error('INVALID_HEX_IDENTITY');
   }
   return value.toLowerCase();
