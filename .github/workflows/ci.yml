@@ -68,3 +68,42 @@ jobs:
             exit 1
           fi
           echo "No obvious private-key/seed patterns detected."
+
+  dependency-security:
+    # Separate evidence gate: functional CI can remain green while security fails.
+    # No package installation, lifecycle scripts, automatic fixes or deployments.
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up audit runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Audit both locked dependency trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          status=0
+          for scope in . functions; do
+            test -f "$scope/package-lock.json"
+            echo "::group::$scope — production dependencies (high/critical gate)"
+            (cd "$scope" && npm audit --package-lock-only --omit=dev --audit-level=high) || status=1
+            echo "::endgroup::"
+            echo "::group::$scope — complete dependency tree (critical gate)"
+            (cd "$scope" && npm audit --package-lock-only --include=dev --audit-level=critical) || status=1
+            echo "::endgroup::"
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Dependency security gate failed or audit unavailable. Review both locked trees; do not promote this candidate."
+            exit 1
+          fi
+          echo "Dependency audit thresholds passed. This is not proof of exploitability or absence of all vulnerabilities."
