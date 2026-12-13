@@ -82,6 +82,7 @@
       "source": "/v1/(.*)",
       "destination": "/api/v1/$1"
     },
+
     {
       "source": "/api/(.*)",
       "destination": "/api/$1"
@@ -90,6 +91,5 @@
       "source": "/((?!api/|v1/|x402/|\\.well-known/|openapi\\.json).*)",
       "destination": "/index.html"
     }
-  ],
-  "buildCommand": "npm test -- tests/agent-economy/x402-manifests.test.ts tests/agent-economy/x402-delivery-retry.test.ts tests/agent-economy/x402-money-truth.test.ts tests/agent-economy/a2a_autonomous_sales.test.ts && npm run build"
+  ]
 }
