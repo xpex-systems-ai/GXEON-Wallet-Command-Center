@@ -193,3 +193,7 @@ jobs:
       - name: Authorization identity V2 parity and event uniqueness (disposable CI only)
         run: |
           psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" -f supabase/tests/json_validate_authorization_identity_v2.sql
+
+      - name: Fenced recovery and transactional outbox (disposable CI only)
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" -f supabase/tests/json_validate_recovery_contract.sql
