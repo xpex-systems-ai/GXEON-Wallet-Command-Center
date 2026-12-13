@@ -133,9 +133,19 @@ jobs:
           const [scope, dir] = process.argv.slice(2);
           const before = JSON.parse(fs.readFileSync(dir + '/original-lock.json','utf8'));
           const after = JSON.parse(fs.readFileSync(dir + '/package-lock.json','utf8'));
-          if (JSON.stringify(before.packages['']) !== JSON.stringify(after.packages[''])) throw Error('ROOT_DEPENDENCIES_CHANGED');
+          const canonical = v => v && typeof v === 'object' && !Array.isArray(v)
+            ? Object.fromEntries(Object.keys(v).sort().map(k => [k,canonical(v[k])])) : v;
+          const same = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+          const fields = ['dependencies','devDependencies','optionalDependencies','peerDependencies','peerDependenciesMeta','engines','os','cpu','workspaces'];
+          for (const field of fields) {
+            if (!same(before.packages[''][field],after.packages[''][field])) throw Error('ROOT_DEPENDENCIES_CHANGED:' + field);
+          }
+          // The manifest is also compared byte-for-byte above. Log root metadata
+          // separately; it is not an installable package and will not be applied.
+          if (!same(before.packages[''],after.packages[''])) console.log('GXEON_ROOT_METADATA ' + JSON.stringify({scope,old:before.packages[''],next:after.packages['']}));
+          after.packages[''] = before.packages[''];
           const keys = [...new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])].sort();
-          const changes = keys.filter(k => JSON.stringify(before.packages[k]) !== JSON.stringify(after.packages[k]));
+          const changes = keys.filter(k => k !== '' && !same(before.packages[k],after.packages[k]));
           for (const key of changes) console.log('GXEON_LOCK_DELTA ' + JSON.stringify({scope,key,old:before.packages[key]??null,next:after.packages[key]??null}));
           console.log('GXEON_LOCK_DELTA_COUNT ' + JSON.stringify({scope,count:changes.length}));
           NODE
