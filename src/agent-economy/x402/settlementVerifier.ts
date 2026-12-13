@@ -166,13 +166,22 @@ export async function verifyX402Settlement(
   const assetLogs = receipt.logs.filter(log => !log.removed && sameAddress(log.address, asset));
   const authorizationLogs = parseEventLogs({ abi: [authorizationUsed], logs: assetLogs, strict: true });
   const transferLogs = parseEventLogs({ abi: [transfer], logs: assetLogs, strict: true });
-  const used = authorizationLogs.some(log => sameAddress(log.args.authorizer, auth.from) &&
+  const used = authorizationLogs.filter(log => sameAddress(log.args.authorizer, auth.from) &&
     log.args.nonce.toLowerCase() === auth.nonce);
-  const received = transferLogs.some(log => sameAddress(log.args.from, auth.from) &&
+  const payerTransfers = transferLogs.filter(log => sameAddress(log.args.from, auth.from));
+  const received = payerTransfers.filter(log =>
     sameAddress(log.args.to, payment.accepted.payTo) && log.args.value === BigInt(payment.accepted.amount));
 
-  if (!used || !received) {
-    return { kind: 'invalid', message: 'The Base receipt does not prove this exact USDC payment.' };
+  // The legacy store is keyed by transaction hash, not transfer-event identity.
+  // Multiple authorizations or payer transfers in one receipt cannot be safely
+  // attributed by independent existential matches. Preserve the reserved intent
+  // for independent reconciliation instead of delivering or requesting payment again.
+  if (authorizationLogs.length > 1 || payerTransfers.length > 1) {
+    return { kind: 'pending' };
+  }
+  if (used.length !== 1 || received.length !== 1) {
+    // A bound transaction is not proof that a reserved authorization is unpaid.
+    return { kind: 'pending' };
   }
 
   const finalized = await client.getBlock({ blockTag: 'finalized' }).catch(() => null);
