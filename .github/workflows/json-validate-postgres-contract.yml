@@ -197,3 +197,54 @@ jobs:
       - name: Fenced recovery and transactional outbox (disposable CI only)
         run: |
           psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" -f supabase/tests/json_validate_recovery_contract.sql
+
+      - name: Verify committed uncertainty survives loss of a worker session
+        run: |
+          set -euo pipefail
+          # Dedicated disposable DB from this workflow only; never a hosted DB.
+          psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" \
+            -c 'BEGIN' -f supabase/tests/json_validate_recovery_setup.sql -c 'COMMIT'
+          psql -v ON_ERROR_STOP=1 -c "INSERT INTO gxeon_recovery_ci.intent(id,request_hash) VALUES(repeat('7',64),repeat('8',64))"
+          # Autocommit the first claim in a backend which then disconnects.
+          first="$(psql -v ON_ERROR_STOP=1 -Atq -c "SET ROLE service_role; SELECT gxeon_recovery_ci.claim(repeat('7',64),repeat('8',64))->>'dispatch'")"
+          test "$first" = true
+          # A new backend sees durable uncertainty; no proof or outbox yet.
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM gxeon_recovery_ci.intent WHERE id=repeat('7',64) AND state='SETTLEMENT_UNKNOWN' AND epoch=1 AND event_id IS NULL AND proof_hash IS NULL)
+              OR EXISTS (SELECT 1 FROM gxeon_recovery_ci.outbox) THEN
+              RAISE EXCEPTION 'COMMITTED_UNCERTAINTY_NOT_DURABLE';
+            END IF;
+          END $$;
+          -- Test-only clock simulation by privileged fixture setup, not a runtime permission.
+          UPDATE gxeon_recovery_ci.intent SET lease_until=clock_timestamp()-interval '1 second' WHERE id=repeat('7',64);
+          SQL
+          # A new worker claims recovery only. Confirm in a separate transaction
+          # under the independent synthetic reconciler role.
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          SET ROLE service_role;
+          SELECT (c->>'dispatch') AS dispatch, (c->>'epoch') AS epoch, (c->>'token') AS token
+            FROM (SELECT gxeon_recovery_ci.claim(repeat('7',64),repeat('8',64)) AS c OFFSET 0) q \gset
+          RESET ROLE;
+          SELECT :'dispatch'='false' AND :'epoch'='2' AS recovery_only \gset
+          \if :recovery_only
+          \else
+            \echo 'RECOVERY_REDISPATCH_OR_BAD_EPOCH'
+            \quit 3
+          \endif
+          SET ROLE gxeon_recovery_reconciler;
+          SELECT gxeon_recovery_ci.confirm_synthetic(repeat('7',64),:'epoch'::bigint,:'token'::uuid,repeat('9',64),repeat('a',64));
+          RESET ROLE;
+          SQL
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM gxeon_recovery_ci.intent WHERE id=repeat('7',64) AND state='SETTLED_VERIFIED' AND epoch=2 AND event_id=repeat('9',64))
+              OR (SELECT count(*) FROM gxeon_recovery_ci.outbox WHERE authorization_id=repeat('7',64) AND event_id=repeat('9',64))<>1 THEN
+              RAISE EXCEPTION 'RECOVERY_OUTBOX_NOT_DURABLE';
+            END IF;
+          END $$;
+          DROP SCHEMA gxeon_recovery_ci CASCADE;
+          DROP ROLE gxeon_recovery_executor;
+          DROP ROLE gxeon_recovery_reconciler;
+          SQL
+
