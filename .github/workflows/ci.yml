@@ -162,18 +162,38 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           cp package.json package-lock.json "$tmp/"
           cd "$tmp"
-          # Candidate versions come from the exact-head npm audit report.
-          # Do not upgrade Firebase or alter the checked-out repository.
-          npm view @vercel/oidc@6.0.0 engines dependencies --json --registry=https://registry.npmjs.org
-          npm view vitest@5.1.2 engines peerDependencies --json --registry=https://registry.npmjs.org
-          npm view vite@8.4.2 engines --json --registry=https://registry.npmjs.org
-          npm view @vitejs/plugin-react@latest version engines peerDependencies --json --registry=https://registry.npmjs.org
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact @vercel/oidc@6.0.0 --registry=https://registry.npmjs.org
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev --save-exact vitest@5.1.2 vite@8.4.2 @vitejs/plugin-react@latest --registry=https://registry.npmjs.org
-          node -e 'const p=require("./package.json"); console.log("CANDIDATE_MANIFEST "+JSON.stringify(p));'
+          cp package-lock.json original-lock.json
+          # All four candidate versions were confirmed in CI 528.
+          # Change the manifest together, not through sequential npm installs.
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const p = JSON.parse(fs.readFileSync('package.json','utf8'));
+          p.dependencies['@vercel/oidc']='6.0.0';
+          p.devDependencies.vitest='5.1.2';
+          p.devDependencies.vite='8.4.2';
+          p.devDependencies['@vitejs/plugin-react']='6.3.1';
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          NODE
+          if ! npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org; then
+            # Retry a clean resolution in the temporary directory only.
+            # Preserve the original lock for review; no repository writes.
+            rm -f package-lock.json
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          fi
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const manifest = JSON.parse(fs.readFileSync('package.json','utf8'));
+          const before = JSON.parse(fs.readFileSync('original-lock.json','utf8'));
+          const after = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          console.log('GXEON_MAJOR_MANIFEST '+JSON.stringify(manifest));
+          console.log('GXEON_MAJOR_ROOT '+JSON.stringify(after.packages['']));
+          const keys=[...new Set([...Object.keys(before.packages),...Object.keys(after.packages)])].sort();
+          const changes=keys.filter(k=>k!=='' && JSON.stringify(before.packages[k])!==JSON.stringify(after.packages[k]));
+          for(const key of changes) console.log('GXEON_MAJOR_DELTA '+JSON.stringify({key,old:before.packages[key]??null,next:after.packages[key]??null}));
+          console.log('GXEON_MAJOR_DELTA_COUNT '+changes.length);
+          NODE
           status=0
           npm audit --package-lock-only --omit=dev --audit-level=high --registry=https://registry.npmjs.org || status=1
           npm audit --package-lock-only --include=dev --audit-level=critical --registry=https://registry.npmjs.org || status=1
           echo "Candidate audit exit status: $status"
-          # This diagnostic cannot waive the original security gate.
           exit "$status"
