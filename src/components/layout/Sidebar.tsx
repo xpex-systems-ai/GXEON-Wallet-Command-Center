@@ -10,10 +10,12 @@ import {
   Bot,
   Network,
   BriefcaseBusiness,
+  Workflow,
 } from 'lucide-react';
 
 export type NavTab =
   | 'dashboard'
+  | 'web3-protocol'
   | 'agent-economy'
   | 'integrations'
   | 'revenue-operations'
@@ -43,6 +45,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'dashboard' as NavTab,
       label: 'Command Center',
       icon: LayoutDashboard,
+      badge: null,
+    },
+    {
+      id: 'web3-protocol' as NavTab,
+      label: 'Web3 Protocol',
+      icon: Workflow,
       badge: null,
     },
     {
