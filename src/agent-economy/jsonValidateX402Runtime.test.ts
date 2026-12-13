@@ -84,3 +84,42 @@ describe('JSON Validate PostgreSQL x402 middleware (synthetic)', () => {
     expect(commitCount).toBe(1);
   });
 });
+
+describe('controlled pilot legacy isolation (synthetic)', () => {
+  it.each(['gxeon_json_validate_v1', 'gxeon_csv_audit_v1'])('blocks new quotes and signed new intents for %s', async (serviceId) => {
+    vi.stubEnv('JSON_VALIDATE_POSTGRES_PAYMENT_PILOT', 'true');
+    vi.clearAllMocks();
+    try {
+      const payer = '0x' + '11'.repeat(20);
+      const payTo = '0x' + '22'.repeat(20);
+      const payment: X402PaymentPayload = {
+        x402Version: 2,
+        accepted: { scheme: 'exact', network: 'eip155:8453', amount: '10000', asset: '0x' + '33'.repeat(20), payTo, maxTimeoutSeconds: 60 },
+        payload: { signature: 'synthetic', authorization: { from: payer, to: payTo, value: '10000', validAfter: '0', validBefore: '1', nonce: 'synthetic' } },
+      };
+      const adapter = new JsonValidatePostgresAdapter({
+        url: 'https://preview.supabase.co', secretKey: 'sb_secret_synthetic_only',
+        fetchImpl: vi.fn(async () => { throw new Error('UNEXPECTED_RPC'); }),
+      });
+      const request = {
+        serviceId,
+        resourceUrl: 'https://example.test/x402/' + (serviceId.includes('csv') ? 'csv-audit' : 'json-validate'),
+        input: serviceId.includes('csv') ? { csv: 'id,name\n1,Ana', hasHeader: true } : { payload: { ready: true } },
+        headers: {},
+        executionStore: adapter,
+      };
+      const quote = await handleX402CapabilityExecution(request);
+      expect(quote.statusCode).toBe(503);
+      expect(quote.headers['PAYMENT-REQUIRED']).toBeUndefined();
+      expect(verifyX402Settlement).not.toHaveBeenCalled();
+      vi.mocked(getPaymentPayload).mockReturnValue(payment);
+      vi.mocked(verifyX402Settlement).mockResolvedValueOnce({ kind: 'newPaymentBlocked' });
+      const signed = await handleX402CapabilityExecution({ ...request, headers: { 'payment-signature': 'synthetic' } });
+      expect(signed.statusCode).toBe(503);
+      expect(signed.headers['PAYMENT-REQUIRED']).toBeUndefined();
+      expect(verifyX402Settlement).toHaveBeenCalledWith(expect.anything(), expect.any(String), adapter, true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
