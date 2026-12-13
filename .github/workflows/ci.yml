@@ -68,3 +68,132 @@ jobs:
             exit 1
           fi
           echo "No obvious private-key/seed patterns detected."
+
+  dependency-security:
+    # Separate evidence gate: functional CI can remain green while security fails.
+    # No package installation, lifecycle scripts, automatic fixes or deployments.
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up audit runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Audit both locked dependency trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          status=0
+          for scope in . functions; do
+            test -f "$scope/package-lock.json"
+            echo "::group::$scope — production dependencies (high/critical gate)"
+            (cd "$scope" && npm audit --package-lock-only --omit=dev --audit-level=high) || status=1
+            echo "::endgroup::"
+            echo "::group::$scope — complete dependency tree (critical gate)"
+            (cd "$scope" && npm audit --package-lock-only --include=dev --audit-level=critical) || status=1
+            echo "::endgroup::"
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Dependency security gate failed or audit unavailable. Review both locked trees; do not promote this candidate."
+            exit 1
+          fi
+          echo "Dependency audit thresholds passed. This is not proof of exploitability or absence of all vulnerabilities."
+
+      - name: Resolve compatible lockfile patch candidates (diagnostic only)
+        if: ${{ failure() && github.event_name == 'pull_request' && github.head_ref == 'audit/mission-013c-supply-chain' && github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for scope in root functions; do
+            source=.
+            if [ "$scope" = functions ]; then source=functions; fi
+            target="$tmp/$scope"
+            mkdir -p "$target"
+            cp "$source/package.json" "$source/package-lock.json" "$target/"
+            cp "$target/package.json" "$target/original-manifest.json"
+            cp "$target/package-lock.json" "$target/original-lock.json"
+            echo "::group::Compatible resolution proposal: $scope"
+            rc=0
+            (cd "$target" && npm audit fix --package-lock-only --ignore-scripts --no-fund --registry=https://registry.npmjs.org) || rc=$?
+            echo "Resolution exit code: $rc"
+            cmp "$target/package.json" "$target/original-manifest.json"
+            node --input-type=module - "$scope" "$target" <<'NODE'
+          import fs from 'node:fs';
+          const [scope, dir] = process.argv.slice(2);
+          const before = JSON.parse(fs.readFileSync(dir + '/original-lock.json','utf8'));
+          const after = JSON.parse(fs.readFileSync(dir + '/package-lock.json','utf8'));
+          const canonical = v => v && typeof v === 'object' && !Array.isArray(v)
+            ? Object.fromEntries(Object.keys(v).sort().map(k => [k,canonical(v[k])])) : v;
+          const same = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+          const fields = ['dependencies','devDependencies','optionalDependencies','peerDependencies','peerDependenciesMeta','engines','os','cpu','workspaces'];
+          for (const field of fields) {
+            if (!same(before.packages[''][field],after.packages[''][field])) throw Error('ROOT_DEPENDENCIES_CHANGED:' + field);
+          }
+          // The manifest is also compared byte-for-byte above. Log root metadata
+          // separately; it is not an installable package and will not be applied.
+          if (!same(before.packages[''],after.packages[''])) console.log('GXEON_ROOT_METADATA ' + JSON.stringify({scope,old:before.packages[''],next:after.packages['']}));
+          after.packages[''] = before.packages[''];
+          const keys = [...new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])].sort();
+          const changes = keys.filter(k => k !== '' && !same(before.packages[k],after.packages[k]));
+          for (const key of changes) console.log('GXEON_LOCK_DELTA ' + JSON.stringify({scope,key,old:before.packages[key]??null,next:after.packages[key]??null}));
+          console.log('GXEON_LOCK_DELTA_COUNT ' + JSON.stringify({scope,count:changes.length}));
+          NODE
+            (cd "$target" && npm audit --package-lock-only --omit=dev --audit-level=high --registry=https://registry.npmjs.org) || true
+            echo "::endgroup::"
+          done
+
+      - name: Resolve targeted major upgrades in disposable directory
+        if: ${{ failure() && github.event_name == 'pull_request' && github.head_ref == 'audit/mission-013c-supply-chain' && github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cp package.json package-lock.json "$tmp/"
+          cd "$tmp"
+          cp package-lock.json original-lock.json
+          # All four candidate versions were confirmed in CI 528.
+          # Change the manifest together, not through sequential npm installs.
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const p = JSON.parse(fs.readFileSync('package.json','utf8'));
+          p.dependencies['@vercel/oidc']='6.0.0';
+          p.devDependencies.vitest='5.1.2';
+          p.devDependencies.vite='8.4.2';
+          p.devDependencies['@vitejs/plugin-react']='6.3.1';
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          NODE
+          if ! npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org; then
+            # Retry a clean resolution in the temporary directory only.
+            # Preserve the original lock for review; no repository writes.
+            rm -f package-lock.json
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          fi
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const manifest = JSON.parse(fs.readFileSync('package.json','utf8'));
+          const before = JSON.parse(fs.readFileSync('original-lock.json','utf8'));
+          const after = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          console.log('GXEON_MAJOR_MANIFEST '+JSON.stringify(manifest));
+          console.log('GXEON_MAJOR_ROOT '+JSON.stringify(after.packages['']));
+          const keys=[...new Set([...Object.keys(before.packages),...Object.keys(after.packages)])].sort();
+          const changes=keys.filter(k=>k!=='' && JSON.stringify(before.packages[k])!==JSON.stringify(after.packages[k]));
+          for(const key of changes) console.log('GXEON_MAJOR_DELTA '+JSON.stringify({key,old:before.packages[key]??null,next:after.packages[key]??null}));
+          console.log('GXEON_MAJOR_DELTA_COUNT '+changes.length);
+          NODE
+          status=0
+          npm audit --package-lock-only --omit=dev --audit-level=high --registry=https://registry.npmjs.org || status=1
+          npm audit --package-lock-only --include=dev --audit-level=critical --registry=https://registry.npmjs.org || status=1
+          echo "Candidate audit exit status: $status"
+          exit "$status"
