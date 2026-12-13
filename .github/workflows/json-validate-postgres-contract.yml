@@ -189,3 +189,7 @@ jobs:
           DROP SCHEMA gxeon_nonce_ci CASCADE;
           DROP ROLE gxeon_nonce_ci_executor;
           SQL
+
+      - name: Authorization identity V2 parity and event uniqueness (disposable CI only)
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" -f supabase/tests/json_validate_authorization_identity_v2.sql
