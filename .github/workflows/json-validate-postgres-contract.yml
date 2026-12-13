@@ -138,5 +138,54 @@ jobs:
               RAISE EXCEPTION 'CROSS_ROUTE_RESERVATION_ACCEPTED';
             EXCEPTION WHEN unique_violation THEN NULL; END;
           END $$;
+          SQL
+
+          # A holds an uncommitted reservation while B attempts another route.
+          # Observe A's sleep in a separate backend, then observe B waiting on a lock.
+          PGAPPNAME=gxeon_route_a psql -v ON_ERROR_STOP=1 -Atq > "$tmp/route_a" 2>&1 <<'SQL' &
+          BEGIN;
+          SET LOCAL ROLE service_role;
+          SELECT gxeon_nonce_ci.reserve(repeat('3',64),'legacy_json',repeat('4',64),100)->>'created';
+          SELECT pg_sleep(8);
+          COMMIT;
+          SQL
+          route_a=$!
+          ready=0
+          for n in $(seq 1 60); do
+            if [ "$(psql -Atq -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='gxeon_route_a' AND wait_event='PgSleep'")" = 1 ]; then
+              ready=1
+              break
+            fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          PGAPPNAME=gxeon_route_b psql -v ON_ERROR_STOP=1 -Atq > "$tmp/route_b" 2>&1 <<'SQL' &
+          SET ROLE service_role;
+          SELECT gxeon_nonce_ci.reserve(repeat('3',64),'postgres_json_pilot',repeat('4',64),100);
+          SQL
+          route_b=$!
+          blocked=0
+          for n in $(seq 1 50); do
+            if [ "$(psql -Atq -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='gxeon_route_b' AND wait_event_type='Lock'")" = 1 ]; then
+              blocked=1
+              break
+            fi
+            sleep 0.1
+          done
+          wait "$route_a"
+          if wait "$route_b"; then
+            echo 'CROSS_ROUTE_CONCURRENT_REPLAY_ACCEPTED'
+            exit 1
+          fi
+          test "$blocked" = 1
+          grep -qx 'true' "$tmp/route_a"
+          grep -q 'GLOBAL_AUTHORIZATION_CONFLICT' "$tmp/route_b"
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $ BEGIN
+            IF (SELECT count(*) FROM gxeon_nonce_ci.ownership WHERE id=repeat('3',64') AND owner_route='legacy_json') <> 1 THEN
+              RAISE EXCEPTION 'CONCURRENT_ROUTE_WINNER_MISMATCH';
+            END IF;
+          END $;
           DROP SCHEMA gxeon_nonce_ci CASCADE;
+          DROP ROLE gxeon_nonce_ci_executor;
           SQL
