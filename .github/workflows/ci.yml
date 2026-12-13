@@ -153,3 +153,27 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Resolve targeted major upgrades in disposable directory
+        if: ${{ failure() && github.event_name == 'pull_request' && github.head_ref == 'audit/mission-013c-supply-chain' && github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cp package.json package-lock.json "$tmp/"
+          cd "$tmp"
+          # Candidate versions come from the exact-head npm audit report.
+          # Do not upgrade Firebase or alter the checked-out repository.
+          npm view @vercel/oidc@6.0.0 engines dependencies --json --registry=https://registry.npmjs.org
+          npm view vitest@5.1.2 engines peerDependencies --json --registry=https://registry.npmjs.org
+          npm view vite@8.4.2 engines --json --registry=https://registry.npmjs.org
+          npm view @vitejs/plugin-react@latest version engines peerDependencies --json --registry=https://registry.npmjs.org
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact @vercel/oidc@6.0.0 --registry=https://registry.npmjs.org
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev --save-exact vitest@5.1.2 vite@8.4.2 @vitejs/plugin-react@latest --registry=https://registry.npmjs.org
+          node -e 'const p=require("./package.json"); console.log("CANDIDATE_MANIFEST "+JSON.stringify(p));'
+          status=0
+          npm audit --package-lock-only --omit=dev --audit-level=high --registry=https://registry.npmjs.org || status=1
+          npm audit --package-lock-only --include=dev --audit-level=critical --registry=https://registry.npmjs.org || status=1
+          echo "Candidate audit exit status: $status"
+          # This diagnostic cannot waive the original security gate.
+          exit "$status"
