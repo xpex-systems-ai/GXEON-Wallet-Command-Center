@@ -26,7 +26,7 @@ GRANT SELECT, INSERT, UPDATE(tx_hash) ON gxeon_nonce_ci.ownership TO gxeon_nonce
 CREATE POLICY ownership_executor_only ON gxeon_nonce_ci.ownership
   TO gxeon_nonce_ci_executor USING (true) WITH CHECK (true);
 CREATE FUNCTION gxeon_nonce_ci.enforce_ownership_invariants()
-RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
   IF TG_OP <> 'UPDATE' THEN
     RAISE EXCEPTION 'GLOBAL_AUTHORIZATION_REMOVAL_FORBIDDEN' USING ERRCODE='23514';
@@ -37,14 +37,14 @@ BEGIN
     RAISE EXCEPTION 'GLOBAL_AUTHORIZATION_IMMUTABLE' USING ERRCODE='23514';
   END IF;
   RETURN NEW;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION gxeon_nonce_ci.enforce_ownership_invariants() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER ownership_immutable BEFORE UPDATE OR DELETE ON gxeon_nonce_ci.ownership
   FOR EACH ROW EXECUTE FUNCTION gxeon_nonce_ci.enforce_ownership_invariants();
 CREATE TRIGGER ownership_no_truncate BEFORE TRUNCATE ON gxeon_nonce_ci.ownership
   FOR EACH STATEMENT EXECUTE FUNCTION gxeon_nonce_ci.enforce_ownership_invariants();
 CREATE FUNCTION gxeon_nonce_ci.reserve(p_id text,p_owner text,p_hash text,p_first bigint)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE v_created boolean; v_row gxeon_nonce_ci.ownership%ROWTYPE;
 BEGIN
   INSERT INTO gxeon_nonce_ci.ownership(id,owner_route,request_hash,first_block)
@@ -57,7 +57,7 @@ BEGIN
   RETURN jsonb_build_object('created',v_created,'firstBlock',v_row.first_block,'txHash',v_row.tx_hash);
 END $$;
 CREATE FUNCTION gxeon_nonce_ci.bind(p_id text,p_owner text,p_hash text,p_tx text)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE v_row gxeon_nonce_ci.ownership%ROWTYPE;
 BEGIN
   IF p_tx IS NULL OR p_tx !~ '^0x[0-9a-f]{64}$' THEN RAISE EXCEPTION 'INVALID_TX' USING ERRCODE='22023'; END IF;
@@ -88,7 +88,7 @@ DO $$ BEGIN
         OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'],false))) THEN
     RAISE EXCEPTION 'UNEXPECTED_PRIVILEGE';
   END IF;
-END $;
+END $$;
 COMMIT;
 BEGIN;
 SET LOCAL ROLE service_role;
