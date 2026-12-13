@@ -9,7 +9,8 @@ describe('Mission 012B identity contract (laboratory only)', () => {
   it('normalizes hex and produces a stable digest', () => {
     const upper = (s: string) => '0x' + s.slice(2).toUpperCase();
     const id = authorizationIdentityV2(domain);
-    expect(id).toMatch(/^[0-9a-f]{64}$/);
+    expect(id).toBe('db598de4d5fe2b7346a1103b3318d3639c4c01d2056550ea7469abdbf770aea6');
+    expect(transferEventIdentityV2(event)).toBe('9e82824adc4140210a7eba3d8dbed392724883b6449818b116347064c4a6f080');
     expect(authorizationIdentityV2({ ...domain, asset: upper(domain.asset),
       payer: upper(domain.payer), nonce: upper(domain.nonce) })).toBe(id);
   });
