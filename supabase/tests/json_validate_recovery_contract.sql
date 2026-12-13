@@ -52,7 +52,7 @@ BEGIN
  IF r.lease_until>now_at THEN RAISE EXCEPTION 'LEASE_ACTIVE' USING ERRCODE='55000'; END IF;
  dispatch:=r.state='RESERVED';
  UPDATE gxeon_recovery_ci.intent SET state='SETTLEMENT_UNKNOWN',epoch=epoch+1,
-   lease_token=gen_random_uuid(),lease_until=now_at+interval '1 second'
+   lease_token=gen_random_uuid(),lease_until=now_at+interval '3 seconds'
    WHERE id=p_id RETURNING * INTO r;
  RETURN jsonb_build_object('epoch',r.epoch,'token',r.lease_token,'dispatch',dispatch);
 END $fn$;
@@ -113,7 +113,13 @@ BEGIN
   RAISE EXCEPTION 'WORKER_SELF_APPROVAL_ACCEPTED';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  -- Simulate a lost worker: even after its lease expires, dispatch stays forbidden.
- PERFORM pg_sleep(1.1);
+ PERFORM pg_sleep(3.1);
+ SET LOCAL ROLE gxeon_recovery_reconciler;
+ BEGIN
+  PERFORM gxeon_recovery_ci.confirm_synthetic(a,1,(old_claim->>'token')::uuid,repeat('1',64),repeat('2',64));
+  RAISE EXCEPTION 'EXPIRED_LEASE_ACCEPTED';
+ EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+ SET LOCAL ROLE service_role;
  fresh:=gxeon_recovery_ci.claim(a,h);
  IF fresh->>'dispatch' IS DISTINCT FROM 'false' OR fresh->>'epoch' IS DISTINCT FROM '2' THEN RAISE EXCEPTION 'RETRY_DISPATCH_OR_EPOCH_INVALID'; END IF;
  SET LOCAL ROLE gxeon_recovery_reconciler;
@@ -121,8 +127,20 @@ BEGIN
   PERFORM gxeon_recovery_ci.confirm_synthetic(a,1,(old_claim->>'token')::uuid,repeat('1',64),repeat('2',64));
   RAISE EXCEPTION 'STALE_WORKER_ACCEPTED';
  EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+ BEGIN
+  PERFORM gxeon_recovery_ci.confirm_synthetic(a,2,(old_claim->>'token')::uuid,repeat('1',64),repeat('2',64));
+  RAISE EXCEPTION 'WRONG_TOKEN_ACCEPTED';
+ EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+ BEGIN
+  PERFORM gxeon_recovery_ci.confirm_synthetic(a,2,(fresh->>'token')::uuid,repeat('1',64),'not-proof');
+  RAISE EXCEPTION 'MALFORMED_PROOF_ACCEPTED';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  PERFORM gxeon_recovery_ci.confirm_synthetic(a,2,(fresh->>'token')::uuid,repeat('1',64),repeat('2',64));
  PERFORM gxeon_recovery_ci.confirm_synthetic(a,2,(fresh->>'token')::uuid,repeat('1',64),repeat('2',64));
+ BEGIN
+  PERFORM gxeon_recovery_ci.confirm_synthetic(a,2,(fresh->>'token')::uuid,repeat('1',64),repeat('f',64));
+  RAISE EXCEPTION 'SETTLED_PROOF_REPLACED';
+ EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
  SET LOCAL ROLE service_role;
  BEGIN
   PERFORM gxeon_recovery_ci.claim(a,h); RAISE EXCEPTION 'SETTLED_REDISPATCH_ACCEPTED';
