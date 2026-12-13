@@ -96,24 +96,31 @@ describe('x402 recovery after delayed Base finality', () => {
       },
     })).toString('base64');
     const headers = { 'PAYMENT-SIGNATURE': signature };
-    const retry = () => handleX402CapabilityExecution({ ...request, headers });
+    // Seed and exercise the same explicitly injected store. The fixture must
+    // never depend on resolution of a second implicit singleton.
+    const retry = () => handleX402CapabilityExecution({ ...request, headers, executionStore: store });
     if (recovery) {
       // A new, well-formed authorization on the retired route must never be submitted.
       expect((await retry()).statusCode).toBe(410);
       expect(mocks.facilitator).not.toHaveBeenCalled();
       expect(mocks.getChainId).not.toHaveBeenCalled();
       const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-      const payment = getPaymentPayload(signature, challenge.accepts[0], resourceUrl)!;
+      const payment = getPaymentPayload(signature, challenge.accepts[0], resourceUrl);
+      expect(payment).not.toBeNull();
+      if (!payment) throw new Error('Invalid signed recovery fixture');
       const inputHash = hash(JSON.stringify(request.input));
-      await store.reserveX402PaymentIntent({
-        id: hash(payer + ':' + nonce),
-        requestHash: hash(JSON.stringify([serviceId, inputHash, payment])),
-        firstBlock: '41',
-      });
+      const id = hash(payment.payload.authorization.from + ':' + payment.payload.authorization.nonce);
+      const requestHash = hash(JSON.stringify([serviceId, inputHash, payment]));
+      const reservation = await store.reserveX402PaymentIntent({ id, requestHash, firstBlock: '41' });
+      expect(reservation.created).toBe(true);
+      expect(await store.getX402PaymentIntent(id)).toMatchObject({ id, requestHash, firstBlock: '41' });
     }
     const pending = await retry();
     expect(pending.statusCode).toBe(503);
     expect(pending.headers['Retry-After']).toBe('30');
+    // Also exercise normal runtime store resolution; explicit injection must
+    // not mask a regression in the actual gateway path.
+    expect(await handleX402CapabilityExecution({ ...request, headers })).toEqual(pending);
     expect(pending.body).toMatchObject({
       error: 'SETTLEMENT_PENDING',
       retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
@@ -121,6 +128,20 @@ describe('x402 recovery after delayed Base finality', () => {
     expect(await store.listMachineRevenue()).toHaveLength(0);
     expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
     if (!recovery) expect(mocks.facilitator.mock.calls[1][1].extensions).toEqual(discovery.extensions);
+
+    // A bounded scan with no events is not proof of non-payment. Even an
+    // expired authorization must keep its original recovery path.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue((now + 120) * 1000);
+    mocks.getBlockNumber.mockResolvedValue(600n);
+    const uncertain = await retry();
+    expect(uncertain.statusCode).toBe(503);
+    expect(uncertain.headers['PAYMENT-REQUIRED']).toBeUndefined();
+    expect(uncertain.body).toMatchObject({
+      error: 'SETTLEMENT_PENDING',
+      retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
+    });
+    expect(await store.listMachineRevenue()).toHaveLength(0);
+    expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
 
     const txLog = {
       blockHash, blockNumber: 42n, transactionHash: txHash, transactionIndex: 0,
@@ -143,7 +164,7 @@ describe('x402 recovery after delayed Base finality', () => {
       logs: [authorizationLog, transferLog],
     });
 
-    vi.spyOn(Date, 'now').mockReturnValue((now + 120) * 1000);
+    clock.mockReturnValue((now + 120) * 1000);
     expect((await retry()).body).toMatchObject({ error: 'SETTLEMENT_PENDING' });
     expect(await store.listMachineRevenue()).toHaveLength(0);
 
@@ -167,7 +188,7 @@ describe('x402 recovery after delayed Base finality', () => {
     mocks.getChainId.mockRejectedValue(new Error('Base RPC offline'));
     expect(await retry()).toEqual(delivered);
     const differentRequest = await handleX402CapabilityExecution({
-      ...request, input: { ...request.input, changed: true }, headers,
+      ...request, input: { ...request.input, changed: true }, headers, executionStore: store,
     });
     expect(differentRequest.statusCode).toBe(409);
     expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);

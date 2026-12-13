@@ -147,8 +147,11 @@ export async function verifyX402Settlement(
     if (!logs) return { kind: 'pending' };
     txHash = logs.find(log => !log.removed)?.transactionHash ?? undefined;
     if (!txHash) {
-      const expired = Number(auth.validBefore) + 45 < Date.now() / 1000;
-      return expired ? { kind: 'invalid', message: 'The authorization expired without a confirmed Base transfer.' } : { kind: 'pending' };
+      // A reserved authorization may already have been submitted. A bounded
+      // log scan cannot establish non-payment, even after signature expiry.
+      // Keep this intent recoverable; only independent reconciliation can
+      // resolve the uncertainty. Never issue a new payment challenge here.
+      return { kind: 'pending' };
     }
     await store.setX402PaymentTransaction(settlementId, txHash);
   }
