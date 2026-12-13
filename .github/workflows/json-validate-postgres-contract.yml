@@ -116,3 +116,27 @@ jobs:
           END
           $check$;
           SQL
+
+      - name: Global authorization ownership prototype (disposable CI only)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" -f supabase/tests/json_validate_global_nonce_prototype.sql
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for n in 1 2; do
+            psql -v ON_ERROR_STOP=1 -Atq -c "SET ROLE service_role; SELECT gxeon_nonce_ci.reserve(repeat('1',64),'postgres_json_pilot',repeat('2',64),100)->>'created';" > "$tmp/$n" &
+            pids[$n]=$!
+          done
+          wait "${pids[1]}"
+          wait "${pids[2]}"
+          test "$(cat "$tmp/1" "$tmp/2" | sort | tr '\n' ' ')" = "false true "
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM gxeon_nonce_ci.ownership)<>1 THEN RAISE EXCEPTION 'GLOBAL_RESERVATION_DUPLICATED'; END IF;
+            BEGIN
+              PERFORM gxeon_nonce_ci.reserve(repeat('1',64),'legacy_csv',repeat('2',64),100);
+              RAISE EXCEPTION 'CROSS_ROUTE_RESERVATION_ACCEPTED';
+            EXCEPTION WHEN unique_violation THEN NULL; END;
+          END $$;
+          DROP SCHEMA gxeon_nonce_ci CASCADE;
+          SQL
