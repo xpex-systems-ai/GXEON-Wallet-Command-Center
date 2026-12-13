@@ -122,6 +122,20 @@ describe('x402 recovery after delayed Base finality', () => {
     expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
     if (!recovery) expect(mocks.facilitator.mock.calls[1][1].extensions).toEqual(discovery.extensions);
 
+    // A bounded scan with no events is not proof of non-payment. Even an
+    // expired authorization must keep its original recovery path.
+    vi.spyOn(Date, 'now').mockReturnValue((now + 120) * 1000);
+    mocks.getBlockNumber.mockResolvedValue(600n);
+    const uncertain = await retry();
+    expect(uncertain.statusCode).toBe(503);
+    expect(uncertain.headers['PAYMENT-REQUIRED']).toBeUndefined();
+    expect(uncertain.body).toMatchObject({
+      error: 'SETTLEMENT_PENDING',
+      retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
+    });
+    expect(await store.listMachineRevenue()).toHaveLength(0);
+    expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
+
     const txLog = {
       blockHash, blockNumber: 42n, transactionHash: txHash, transactionIndex: 0,
       address: challenge.accepts[0].asset, removed: false,
