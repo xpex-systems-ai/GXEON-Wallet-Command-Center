@@ -39,6 +39,14 @@ describe('independent cash candidate verification', () => {
     }
     expect(reader.chainId).not.toHaveBeenCalled();
   });
+  it('rejects historical 0.01 USDC evidence from the 0.001 USDC pilot without accessing chain', async () => {
+    const reader = chain();
+    expect(await verifyJsonValidateCashCandidate({ ...evidence, amountAtomic: '10000' }, recipient, reader)).toEqual({
+      status: 'EVIDENCE_MISMATCH', cashEngineAcceptance: 'NOT_VERIFIED',
+    });
+    expect(reader.chainId).not.toHaveBeenCalled();
+    expect(reader.receipt).not.toHaveBeenCalled();
+  });
   it('rejects wrong chain, orphaned block, wrong token, amount, duplicate transfer and reverted receipt', async () => {
     for (const override of [
       { chainId: vi.fn().mockResolvedValue(1) },
