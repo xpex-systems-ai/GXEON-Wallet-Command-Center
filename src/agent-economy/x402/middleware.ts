@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { getAgentEconomyStore } from '../store.js';
+import type { X402ExecutionStore } from '../jsonValidatePostgres.js';
 import { executeCsvAuditWorker, type CsvAuditInput } from '../workers/csvAuditWorker.js';
 import { executeJsonValidateWorker, type JsonValidateInput } from '../workers/jsonValidateWorker.js';
 import { getNetwork } from './networks.js';
-import { getX402Price, X402_SERVICE_PATHS, X402_RECOVERY_PATHS } from './pricing.js';
+import { getX402Price, getJsonValidatePilotPrice, X402_SERVICE_PATHS, X402_RECOVERY_PATHS } from './pricing.js';
 import { createX402Receipt } from './receipt.js';
 import { describeX402Service } from './discovery.js';
 import { getX402Readiness, X402_BASE_NETWORK } from './readiness.js';
@@ -55,7 +56,7 @@ function retryDelivery(error: string, message: string, retryAfter: string): X402
   }, { 'Retry-After': retryAfter });
 }
 
-async function replayDelivery(store: ReturnType<typeof getAgentEconomyStore>, settlement: X402SettlementRecord) {
+async function replayDelivery(store: X402ExecutionStore, settlement: X402SettlementRecord) {
   const [receipt, jobResult] = await Promise.all([
     settlement.receiptId ? store.getX402Receipt(settlement.receiptId) : null,
     settlement.jobId ? store.getJobResult(settlement.jobId) : null,
@@ -71,12 +72,18 @@ export async function handleX402CapabilityExecution(options: {
   input: unknown;
   headers: Record<string, string | string[] | undefined>;
   resourceUrl: string;
+  executionStore?: X402ExecutionStore;
+  pilotBuyer?: string;
 }): Promise<X402HandlerResult> {
   const { serviceId, input, headers, resourceUrl } = options;
-  const recoveryOnly = Object.prototype.hasOwnProperty.call(X402_RECOVERY_PATHS, serviceId);
-  const paused = () => response(410, { error: 'NEW_PAYMENTS_PAUSED', message: 'Only existing signed requests can be recovered. Do not send a new payment.' });
-  if (recoveryOnly && !Object.keys(headers).some(key => key.toLowerCase() === 'payment-signature')) return paused();
-  const discovery = recoveryOnly || ACTIVE_SERVICES.includes(serviceId) ? describeX402Service(serviceId, resourceUrl) : null;
+  const retiredRoute = Object.prototype.hasOwnProperty.call(X402_RECOVERY_PATHS, serviceId);
+  const pilotIsolation = process.env.JSON_VALIDATE_POSTGRES_PAYMENT_PILOT === 'true' && !options.pilotBuyer;
+  const recoveryOnly = retiredRoute || pilotIsolation;
+  const paused = () => pilotIsolation
+    ? response(503, { error: 'LEGACY_RECOVERY_ONLY', message: 'Only previously registered legacy authorizations can be recovered.' })
+    : response(410, { error: 'NEW_PAYMENTS_PAUSED', message: 'Only existing signed requests can be recovered. Do not send a new payment.' });
+  if (retiredRoute && !Object.keys(headers).some(key => key.toLowerCase() === 'payment-signature')) return paused();
+  const discovery = (retiredRoute || ACTIVE_SERVICES.includes(serviceId)) ? describeX402Service(serviceId, resourceUrl) : null;
   if (!discovery) {
     return response(404, { error: 'UNSUPPORTED_CAPABILITY', message: 'This capability is unavailable over x402.' });
   }
@@ -84,8 +91,9 @@ export async function handleX402CapabilityExecution(options: {
   const readiness = await getX402Readiness();
   if (!readiness.enabled) return response(503, { error: readiness.error, message: readiness.reason });
 
-  const store = getAgentEconomyStore();
-  const { amountAtomic, amountUsdc } = getX402Price(serviceId);
+  const store = options.executionStore ?? getAgentEconomyStore();
+  const { amountAtomic, amountUsdc } = options.pilotBuyer && serviceId === 'gxeon_json_validate_v1'
+    ? getJsonValidatePilotPrice() : getX402Price(serviceId);
   const base = getNetwork(X402_BASE_NETWORK)!;
   const requirements: X402AcceptOption = {
     scheme: 'exact',
@@ -115,6 +123,10 @@ export async function handleX402CapabilityExecution(options: {
     return response(402, challenge, { 'PAYMENT-REQUIRED': encoded });
   }
 
+  if (options.pilotBuyer && payment.payload.authorization.from.toLowerCase() !== options.pilotBuyer.toLowerCase()) {
+    return response(403, { error: 'PILOT_BUYER_NOT_AUTHORIZED', message: 'This controlled pilot is limited to the agreed buyer.' });
+  }
+
   let result: ReturnType<typeof executeCsvAuditWorker> | ReturnType<typeof executeJsonValidateWorker>;
   let inputHash: string;
   try {
@@ -141,8 +153,14 @@ export async function handleX402CapabilityExecution(options: {
 
   const requestHash = createHash('sha256').update(JSON.stringify([serviceId, inputHash, payment])).digest('hex');
   // Discovery metadata can change after a payment intent has been reserved.
-  const paymentResult = await verifyX402Settlement({ ...payment, ...discovery }, requestHash, recoveryOnly);
-  if (paymentResult.kind === 'paused') return paused();
+  const paymentResult = recoveryOnly
+    ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store, true)
+    : options.executionStore
+      ? await verifyX402Settlement({ ...payment, ...discovery }, requestHash, store)
+      : await verifyX402Settlement({ ...payment, ...discovery }, requestHash);
+  if (paymentResult.kind === 'newPaymentBlocked') {
+    return paused();
+  }
   if (paymentResult.kind === 'pending') {
     return retryDelivery('SETTLEMENT_PENDING', 'Wait for Base finality, then retry the same request and payment signature.', '30');
   }

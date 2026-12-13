@@ -35,7 +35,7 @@ export const X402_SERVICE_PATHS: Readonly<Record<string, string>> = {
   gxeon_json_validate_v1: '/x402/json-validate',
 };
 
-// Historical routes still accept the original signed request for recovery.
+// Historical signed requests remain recoverable, never advertised as new sales.
 export const X402_RECOVERY_PATHS: Readonly<Record<string, string>> = {
   gxeon_csv_audit_v1: '/x402/csv-audit',
 };
@@ -58,4 +58,11 @@ export function getX402Price(
     amountUsdc: totalUsdc,
     pricing,
   };
+}
+
+/** New PostgreSQL pilot price. Keep the legacy public x402 route unchanged until
+ * outstanding authorizations are reconciled and the production cutover is approved. */
+export const JSON_VALIDATE_PILOT_AMOUNT_ATOMIC = '1000';
+export function getJsonValidatePilotPrice() {
+  return { amountAtomic: JSON_VALIDATE_PILOT_AMOUNT_ATOMIC, amountUsdc: Number(JSON_VALIDATE_PILOT_AMOUNT_ATOMIC) / 1_000_000 };
 }

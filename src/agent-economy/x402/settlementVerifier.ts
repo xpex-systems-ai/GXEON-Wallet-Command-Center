@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createPublicClient, http, isAddress, parseAbiItem, parseEventLogs, type Address, type Hex } from 'viem';
 import { base } from 'viem/chains';
 import { getAgentEconomyStore } from '../store.js';
+import type { X402ExecutionStore } from '../jsonValidatePostgres.js';
 import { callPayAIFacilitator } from './payaiClient.js';
 import type { X402AcceptOption, X402PaymentPayload, X402SettlementRecord, X402SettlementVerification } from './types.js';
 
@@ -58,20 +59,22 @@ type PaymentResult =
   | { kind: 'delivered'; settlement: X402SettlementRecord }
   | { kind: 'invalid'; message: string }
   | { kind: 'pending' }
-  | { kind: 'paused' }
-  | { kind: 'conflict' };
+  | { kind: 'conflict' }
+  | { kind: 'newPaymentBlocked' };
 
 export async function verifyX402Settlement(
   payment: X402PaymentPayload,
   requestHash: string,
+  executionStore?: X402ExecutionStore,
   recoveryOnly = false,
 ): Promise<PaymentResult> {
-  const store = getAgentEconomyStore();
+  const store = executionStore ?? getAgentEconomyStore();
   const { authorization: auth } = payment.payload;
   const settlementId = createHash('sha256').update(auth.from + ':' + auth.nonce).digest('hex');
   let intent = await store.getX402PaymentIntent(settlementId);
-  // Never contact a facilitator or reserve a new intent for a retired route.
-  if (recoveryOnly && !intent) return { kind: 'paused' };
+  // During the controlled pilot, legacy routes can recover existing intents
+  // but must never reserve or settle a new authorization.
+  if (recoveryOnly && !intent) return { kind: 'newPaymentBlocked' };
   if (intent && intent.requestHash !== requestHash) return { kind: 'conflict' };
   if (intent?.txHash) {
     const settlement = await store.getX402Settlement(intent.txHash);
