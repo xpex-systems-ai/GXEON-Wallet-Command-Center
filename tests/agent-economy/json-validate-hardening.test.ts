@@ -15,7 +15,7 @@ describe('JSON Validate independent audit regressions B1-B5', () => {
   it.each(['minimum','enum','pattern','$ref','required'])('fails closed on unsupported property keyword %s even if absent', keyword => {
     expect(validate({}, {properties:{id:{[keyword]:true}}})).toMatchObject({valid:false, errors:['UNSUPPORTED_SCHEMA_KEYWORD: '+keyword]});
   });
-  it.each([null, 'schema', 5, [], {required:5}, {required:[1]}, {properties:null}, {properties:{id:null}}, {properties:{id:[]}}, {type:null}, {properties:{id:{type:5}}}])('returns invalid for malformed or unsupported schema %#', schema => {
+  it.each([null, 'schema', 5, [], {required:5}, {required:[1]}, {properties:null}, {properties:{id:null}}, {properties:{id:[]}}, {type:null}, {properties:{id:{type:5}}}].map(schema => ({schema})))('returns invalid for malformed or unsupported schema %#', ({schema}) => {
     expect(validate({}, schema).valid).toBe(false);
   });
   it('rejects unsupported integer rather than silently approximating it', () => {
