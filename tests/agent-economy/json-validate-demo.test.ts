@@ -23,7 +23,7 @@ describe('JSON Validate preview evidence demo', () => {
     expect(evidenceHash).toBe(createHash('sha256').update(JSON.stringify(evidence)).digest('hex'));
     expect((await invoke('GET')).body).toEqual(first.body);
   });
-  it('rejects non-GET requests and disables the route outside preview', () => {
+  it('rejects non-GET requests and disables the route outside preview', async () => {
     vi.stubEnv('VERCEL_ENV', 'preview');
     expect((await invoke('POST')).status).toBe(405);
     vi.stubEnv('VERCEL_ENV', 'production');
