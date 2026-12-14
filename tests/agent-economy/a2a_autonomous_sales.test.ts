@@ -558,12 +558,32 @@ describe('GXEON-GLOBAL-MACHINE-REVENUE-001 Autonomous Machine-to-Machine Sales T
       expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(0);
     });
 
-    it('requires a matching USDC transfer even after facilitator success', async () => {
-      mockSettlement({ status: 'unmatched' });
-      const result = await handleX402CapabilityExecution(await paidRequest());
-      expect(result.statusCode).toBe(402);
-      expect(result.body).toMatchObject({ error: 'PAYMENT_VERIFICATION_FAILED' });
-      expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(0);
+    it('keeps a bound authorization pending without requesting another payment when the USDC transfer is unmatched', async () => {
+      const { fetch, confirm } = mockSettlement({ status: 'unmatched' });
+      const request = await paidRequest();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await handleX402CapabilityExecution(request);
+        expect(result.statusCode).toBe(503);
+        expect(result.headers['PAYMENT-REQUIRED']).toBeUndefined();
+        expect(result.headers['PAYMENT-RESPONSE']).toBeUndefined();
+        expect(result.body).toMatchObject({
+          error: 'SETTLEMENT_PENDING',
+          retry: { method: 'POST', reuseRequestBody: true, reusePaymentSignature: true },
+        });
+        expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(0);
+      }
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/settle'))).toHaveLength(1);
+
+      // A corrected RPC observation of the same bound transaction may recover.
+      // No new authorization or facilitator submission is allowed.
+      confirm();
+      const delivered = await handleX402CapabilityExecution(request);
+      expect(delivered.statusCode).toBe(200);
+      expect(delivered.body).toMatchObject({ receipt: { txHash, amountUsdc: '0.010000' } });
+      const replay = await handleX402CapabilityExecution(request);
+      expect(replay).toEqual(delivered);
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/settle'))).toHaveLength(1);
+      expect(await getAgentEconomyStore().listMachineRevenue()).toHaveLength(1);
     });
 
     it('declines payment proofs for unsupported networks', async () => {

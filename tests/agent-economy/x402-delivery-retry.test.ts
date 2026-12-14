@@ -173,6 +173,30 @@ describe('x402 recovery after delayed Base finality', () => {
     mocks.getBlock.mockImplementation(async ({ blockTag }) =>
       blockTag === 'finalized' ? { number: 42n } : { hash: blockHash });
 
+    // Ambiguous receipt attribution must not grant delivery or a new charge.
+    const receipt = { status: 'success', transactionHash: txHash, blockNumber: 42n, blockHash };
+    const anotherAuthorization = {
+      ...authorizationLog, logIndex: 2,
+      topics: encodeEventTopics({
+        abi: [authorizationEvent], eventName: 'AuthorizationUsed',
+        args: { authorizer: payer, nonce: ('0x' + '77'.repeat(32)) as Hex },
+      }),
+    };
+    for (const logs of [
+      [authorizationLog, transferLog, anotherAuthorization],
+      [authorizationLog, transferLog, { ...transferLog, logIndex: 2 }],
+      [anotherAuthorization, transferLog],
+    ]) {
+      mocks.getTransactionReceipt.mockResolvedValue({ ...receipt, logs });
+      const ambiguous = await retry();
+      expect(ambiguous.statusCode).toBe(503);
+      expect(ambiguous.headers['PAYMENT-REQUIRED']).toBeUndefined();
+      expect(ambiguous.body).toMatchObject({ error: 'SETTLEMENT_PENDING' });
+      expect(await store.listMachineRevenue()).toHaveLength(0);
+      expect(mocks.facilitator.mock.calls.map(([operation]) => operation)).toEqual(recovery ? [] : ['verify', 'settle']);
+    }
+    mocks.getTransactionReceipt.mockResolvedValue({ ...receipt, logs: [authorizationLog, transferLog] });
+
     const [delivered, concurrentRetry] = await Promise.all([retry(), retry()]);
     expect(delivered.statusCode).toBe(200);
     expect(concurrentRetry).toEqual(delivered);

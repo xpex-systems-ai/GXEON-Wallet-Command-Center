@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "mission": "GX-GENESIS-016",
+  "status": "DRAFT_NOT_FOR_PAID_PUBLICATION",
+  "serviceId": "gxeon_json_validate_v1",
+  "name": "GXEON JSON Validate",
+  "publisher": "XPeX Systems AI",
+  "description": "Deterministic JSON syntax and supported schema subset validation before agent/tool execution. Unsupported constraints fail closed.",
+  "method": "POST",
+  "resource": "https://gxeon-wallet-command-center.vercel.app/x402/json-validate",
+  "discovery": "https://gxeon-wallet-command-center.vercel.app/.well-known/x402",
+  "openapi": "https://gxeon-wallet-command-center.vercel.app/openapi.json",
+  "candidateEvidence": {
+    "commit": "1df2e663deb05a4a2b5b9b86ace1b3354305c0d0",
+    "ci": "https://github.com/xpex-systems-ai/GXEON-Wallet-Command-Center/actions/runs/49317782292",
+    "preview": "https://gxeon-wallet-command-center-opg0y8s4q-xpex-neural.vercel.app/x402/json-validate-demo",
+    "mode": "SYNTHETIC_NON_FINANCIAL",
+    "hash": "6e8e015e618666e04efb505e9981fee1b817e016696f0c79e54d5d8732f15730"
+  },
+  "requestExample": {
+    "payload": {
+      "ready": true
+    },
+    "schema": {
+      "type": "object",
+      "required": [
+        "ready"
+      ],
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "expectedResult": {
+    "valid": true,
+    "errors": []
+  },
+  "pricing": {
+    "network": "eip155:8453",
+    "asset": "USDC",
+    "publicLegacyAtomic": "10000",
+    "controlledPilotAtomic": "1000",
+    "note": "Not a live quote. Verify authoritative PAYMENT-REQUIRED after release. Do not use the controlled pilot for public registration."
+  },
+  "releaseGates": [
+    "Independent review of exact release head",
+    "PostgreSQL runtime authority and historical authorization preservation",
+    "Recipient and independent evidence feed configured and checked",
+    "Authorized external payment, delivery, receipt and reconciliation",
+    "Approved production release and unsigned discovery probe"
+  ],
+  "targets": [
+    {
+      "name": "x402scan",
+      "url": "https://www.x402scan.com/resources/register",
+      "status": "PREPARED_NOT_SUBMITTED",
+      "condition": "Approved public endpoint returns parseable HTTP 402"
+    },
+    {
+      "name": "Coinbase Agentic Market",
+      "url": "https://agentic.market",
+      "status": "PREPARED_NOT_INDEXED",
+      "condition": "Compatible CDP facilitator indexing after approved transaction; verify catalog"
+    },
+    {
+      "name": "PayAI Bazaar",
+      "url": "https://docs.payai.network/x402/facilitators/bazaar",
+      "status": "PREPARED_NOT_INDEXED",
+      "condition": "POST first listing requires compatible settled payment carrying discovery declaration"
+    },
+    {
+      "name": "MCP Registry",
+      "url": "https://registry.modelcontextprotocol.io/",
+      "status": "DEFERRED",
+      "condition": "Verify actual MCP tool contract and authenticated namespace; not a paid API listing"
+    }
+  ]
+}

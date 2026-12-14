@@ -201,7 +201,7 @@
       "post": {
         "summary": "Validate and lint JSON payloads with x402 payment rail",
         "operationId": "validateJsonWithX402",
-        "x-guidance": "Use before handing JSON to another tool. Read result.valid and result.errors to decide whether to continue. A successful HTTP response includes the audit or validation result and a payment receipt.",
+        "x-guidance": "Use before handing JSON to another tool. Read result.valid and result.errors to decide whether to continue. Supported schema keywords: type, required, properties with type only. Unsupported or malformed schemas fail closed; integer is not a supported type. A successful HTTP response includes the audit or validation result and a payment receipt.",
         "parameters": [
           {
             "name": "PAYMENT-SIGNATURE",
@@ -335,7 +335,7 @@
             }
           }
         },
-        "description": "Validate JSON syntax and optionally check a JSON Schema. The live HTTP 402 Payment-Required header supplies the authoritative Base USDC payment terms.",
+        "description": "Validate JSON syntax and optionally check the supported schema subset (type, required, properties.type). Unsupported constraints or malformed schemas return result.valid=false; this is not full JSON Schema validation. The live HTTP 402 Payment-Required header supplies the authoritative Base USDC payment terms.",
         "x-payment-info": {
           "protocols": [
             { "x402": {} }

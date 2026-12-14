@@ -11,7 +11,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = {
     version: '1.0.0',
     name: 'GXEON JSON Validate',
     description:
-      'High-performance JSON syntax validation and schema conformance verification with zero outbound network footprint.',
+      'Validate JSON syntax and a documented schema subset before passing data to other tools. Unsupported constraints and malformed schemas fail closed. The validation worker makes no outbound network calls.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -20,7 +20,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = {
         },
         schema: {
           type: 'object',
-          description: 'Optional JSON Schema for structure assertion',
+          description: 'Optional subset: type, required, properties.type. Supported types: object, array, string, number, boolean, null. Not full JSON Schema.',
         },
       },
       required: ['payload'],
