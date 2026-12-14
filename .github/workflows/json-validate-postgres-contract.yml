@@ -248,3 +248,6 @@ jobs:
           DROP ROLE gxeon_recovery_reconciler;
           SQL
 
+      - name: Native authorization and recovery atomicity (disposable CI only)
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "SET gxeon.synthetic_preview_test='on'" -f supabase/tests/json_validate_native_reservation_contract.sql
