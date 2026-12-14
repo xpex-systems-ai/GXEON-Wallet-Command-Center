@@ -1,3 +1,4 @@
+import { handleJsonValidateDemo } from '../src/agent-economy/jsonValidateDemo.js';
 import { handleX402CapabilityExecution } from '../src/agent-economy/x402/middleware.js';
 import { JsonValidatePostgresAdapter, type X402ExecutionStore } from '../src/agent-economy/jsonValidatePostgres.js';
 import { probeOfficialJsonValidateBinding } from '../src/agent-economy/jsonValidateOfficialBinding.js';
@@ -26,6 +27,7 @@ export default async function handler(req: any, res: any) {
     return;
   }
   const path = rewrittenPath ?? requestUrl.pathname;
+  if (path === '/x402/json-validate-demo') return handleJsonValidateDemo(req, res);
   const isJsonValidate = path === X402_SERVICE_PATHS.gxeon_json_validate_v1;
   // Operator-approved official project: only a non-financial health probe.
   // The financial adapter's separate-project guard remains unchanged.
