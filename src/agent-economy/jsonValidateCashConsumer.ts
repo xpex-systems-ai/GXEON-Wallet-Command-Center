@@ -17,6 +17,7 @@ export async function scanJsonValidateCashEvidence(config: ScanConfig) {
       config.token.length < 32) throw new Error('CASH_SCAN_CONFIG_INVALID');
   const fetchImpl = config.fetchImpl ?? fetch;
   const seen = new Set<string>();
+  const seenIdentities = new Map<string, Set<string>>(['receiptId', 'jobId', 'settlementId'].map(key => [key, new Set<string>()]));
   const rows: EvidenceRecord[] = [];
   let cursor = '';
   const limit = 10;
@@ -48,6 +49,12 @@ export async function scanJsonValidateCashEvidence(config: ScanConfig) {
       const tx = row.txHash.toLowerCase();
       if (seen.has(tx)) throw new Error('CASH_SCAN_DUPLICATE_TRANSACTION');
       seen.add(tx);
+      for (const [key, identities] of seenIdentities) {
+        const value = row[key];
+        if (typeof value !== 'string' || value.length === 0) continue;
+        if (identities.has(value)) throw new Error('CASH_SCAN_DUPLICATE_IDENTITY:' + key);
+        identities.add(value);
+      }
       rows.push(row);
       cursor = row.revenueId;
     }
