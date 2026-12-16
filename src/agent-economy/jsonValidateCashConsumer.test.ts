@@ -34,6 +34,13 @@ describe('bounded Cash Engine evidence consumer', () => {
       scanned: 1, candidates: [{ status: 'EVIDENCE_MISMATCH', cashEngineAcceptance: 'NOT_VERIFIED' }],
     });
   });
+  it.each(['receiptId', 'jobId', 'settlementId'])('rejects duplicate %s across distinct transfers', async key => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(page([{ revenueId: 'r1', txHash, [key]: 'shared' }], 'r1'))
+      .mockResolvedValueOnce(page([{ revenueId: 'r2', txHash: '0x' + 'b'.repeat(64), [key]: 'shared' }], 'r2'));
+    await expect(scanJsonValidateCashEvidence({ ...config, fetchImpl })).rejects.toThrow('CASH_SCAN_DUPLICATE_IDENTITY:' + key);
+    expect(reader.chainId).not.toHaveBeenCalled();
+  });
   it('never sends a token to an unknown origin', async () => {
     const fetchImpl = vi.fn();
     await expect(scanJsonValidateCashEvidence({ ...config, origin: 'https://example.org', fetchImpl })).rejects.toThrow('CASH_SCAN_CONFIG_INVALID');
