@@ -36,6 +36,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify disposable PostgreSQL 17 target
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $check$
+          BEGIN
+            IF current_database() <> 'json_validate_ci'
+              OR current_setting('server_version_num')::integer / 10000 <> 17 THEN
+              RAISE EXCEPTION 'UNEXPECTED_TEST_DATABASE';
+            END IF;
+          END
+          $check$;
+          SQL
       - name: Prepare isolated roles
         run: |
           psql -v ON_ERROR_STOP=1 <<'SQL'
