@@ -107,6 +107,8 @@ Never commit `.env` files or secret keys to source control.
 
 ## GXEON Agent Marketplace — remote MCP for developers and agents
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-xpex-systems-ai-gxeon-wallet-command-center-b8a311f5/badge.svg)](https://www.tensorblock.co/mcp/servers/github-xpex-systems-ai-gxeon-wallet-command-center-b8a311f5)
+
 GXEON is a **human-operated**, machine-readable marketplace of small, auditable API utility jobs. Its public MCP lets agents **discover services and inspect pricing without authentication, charging money, or accessing a wallet**.
 
 - **Public marketplace:** <https://gxeon-wallet-command-center.vercel.app/market>
