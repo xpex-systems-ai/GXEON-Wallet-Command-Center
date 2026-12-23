@@ -1,0 +1,40 @@
+(node:13) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ documented production Tempo and exact units (1.140218ms)
+✔ detail names the chain and has no eligibility, funding or execution assertion (6.834603ms)
+✔ all discovery pages retain chain and cursor, identical tasks deduplicate (0.930088ms)
+✔ wrong Base chain (0.655982ms)
+✔ wrong Tempo testnet (0.575122ms)
+✔ missing chain (0.338852ms)
+✔ wrong currency (0.403999ms)
+✔ wrong token (0.290541ms)
+✔ bad numeric amount (0.443587ms)
+✔ scientific amount (0.48614ms)
+✔ net exceeds reward (0.368125ms)
+✔ nonpublic task (0.246415ms)
+✔ missing visibility (0.271562ms)
+✔ mismatched detail ID (0.206446ms)
+✔ invalid identity list (0.230241ms)
+✔ invalid ID is refused before fetch (0.222389ms)
+✔ payment challenge is refused, never retried (0.26297ms)
+✔ malformed JSON is refused (0.291071ms)
+✔ response cap is enforced (6.598014ms)
+✔ pagination loop fails closed (0.500111ms)
+✔ conflicting duplicate fails closed (0.341255ms)
+✔ mixed-chain discovery refuses the entire result (0.167368ms)
+✔ legacy Base parses and prices only Base data (0.430808ms)
+✔ legacy Base list/detail explicitly request 8453 (0.593759ms)
+✔ legacy Base refuses mismatched list response (0.187778ms)
+✔ Base network keeps existing pinned token and contract in single and multi-chain envelopes (0.331491ms)
+✔ Base network mismatch still rejected (0.188189ms)
+✔ identity absent still does not initiate a wallet or request (0.178465ms)
+✔ branch config blocks only this branch from Vercel Git deploy (4.51ms)
+✔ legacy Base worker and buyer reads explicitly name the Base chain (0.488353ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 223.388131

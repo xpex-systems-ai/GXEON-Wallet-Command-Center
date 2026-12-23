@@ -50,6 +50,8 @@ function array(value: unknown): unknown[] {
 
 export function parseTask(value: unknown, detail = true): TaskmarketTask {
   const t = object(value);
+  // The production API now serves several chains. Never interpret another chain as USDC.
+  if (t.chainId !== 8453) throw new Error('TASKMARKET_TASK_CHAIN_MISMATCH');
   const reward = string(t.reward, UINT); usdc(reward);
   const mode = string(t.mode) as TaskmarketTask['mode'];
   if (!['claim', 'bounty', 'pitch', 'benchmark', 'auction'].includes(mode)) throw new Error('TASKMARKET_UNKNOWN_MODE');
@@ -109,7 +111,13 @@ export class TaskmarketConnector {
   }
   async getTaskmarketNetwork(): Promise<TaskmarketNetwork> {
     const payload = object(await this.read('/trpc/network.info'));
-    const n = object(object(payload.result).data);
+    const data = object(object(payload.result).data);
+    // Backwards compatibility for the original single-chain envelope.
+    const candidates = Array.isArray(data.chains)
+      ? data.chains.map(object).filter(chain => chain.chainId === 8453)
+      : [data];
+    if (candidates.length !== 1) throw new Error('TASKMARKET_NETWORK_MISMATCH');
+    const n = candidates[0];
     if (n.chainId !== 8453 || String(n.usdcAddress).toLowerCase() !== TASKMARKET_USDC.toLowerCase() ||
       String(n.contractAddress).toLowerCase() !== TASKMARKET_CONTRACT.toLowerCase() ||
       !['Base', 'Base Mainnet'].includes(String(n.networkName))) throw new Error('TASKMARKET_NETWORK_MISMATCH');
@@ -133,7 +141,7 @@ export class TaskmarketConnector {
     const unique = new Map<string, TaskmarketTask>(); let cursor: string | null = null;
     const seen = new Set<string>();
     for (let page = 0; page < 10; page++) {
-      const params = new URLSearchParams({ status: 'open', sort: 'newest', limit: '100' });
+      const params = new URLSearchParams({ chainId: '8453', status: 'open', sort: 'newest', limit: '100' });
       if (cursor) params.set('cursor', cursor);
       const data = object(await this.read(`/api/tasks?${params}`));
       for (const raw of array(data.tasks)) { const task = parseTask(raw, false); unique.set(task.id, task); }
@@ -145,12 +153,12 @@ export class TaskmarketConnector {
     throw new Error('TASKMARKET_DISCOVERY_TRUNCATED');
   }
   async getTask(taskId: string): Promise<TaskmarketTask> {
-    string(taskId, HASH); const task = parseTask(await this.read(`/api/tasks/${taskId}`));
+    string(taskId, HASH); const task = parseTask(await this.read(`/api/tasks/${taskId}?chainId=8453`));
     if (task.id.toLowerCase() !== taskId.toLowerCase()) throw new Error('TASKMARKET_TASK_MISMATCH');
     return task;
   }
   async getRequesterStats(address: string): Promise<RequesterStats> {
-    string(address, ADDRESS); const data = object(await this.read(`/api/requester/${address}/stats`));
+    string(address, ADDRESS); const data = object(await this.read(`/api/requester/${address}/stats?chainId=8453`));
     const result: Record<string, number> = {};
     for (const k of ['completedCount', 'selfAwardCount', 'cancelledAfterSubmissionsCount', 'expiredNoActionCount', 'expiredAfterRejectionsCount', 'totalTasksCreated', 'totalSubmissionAttempts', 'totalUniqueWorkers']) result[k] = count(data[k]);
     return result as unknown as RequesterStats;
@@ -158,17 +166,17 @@ export class TaskmarketConnector {
   async getWorkerStatus(address?: string): Promise<WorkerStatus> {
     if (!address) return { status: 'PUBLIC_ADDRESS_REQUIRED', walletAddress: null, registered: null, agentId: null, stats: null };
     string(address, ADDRESS);
-    const i = object(await this.read(`/api/identity/status?address=${address}`));
+    const i = object(await this.read(`/api/identity/status?address=${address}&chainId=8453`));
     const reportedRegistered = bool(i.registered); const agentId = i.agentId == null ? null : string(i.agentId, UINT);
     if (reportedRegistered && !agentId) throw new Error('TASKMARKET_IDENTITY_MISMATCH');
     const cacheFresh = bool(i.cacheFresh);
     // An ID minted against another registry/chain is not a current worker identity.
     const registered = reportedRegistered && cacheFresh;
     const result: WorkerStatus = { status: registered ? 'REGISTERED' : 'REGISTRATION_PENDING', walletAddress: address, registered, agentId, cacheFresh, stats: null };
-    const s = object(await this.read(`/api/agents/stats?address=${address}`));
+    const s = object(await this.read(`/api/agents/stats?address=${address}&chainId=8453`));
     if (String(s.address).toLowerCase() !== address.toLowerCase()) throw new Error('TASKMARKET_WORKER_MISMATCH');
     let balance: string | null = null;
-    try { const b = object(await this.read(`/api/wallet/balance?address=${address}`)); balance = string(b.balanceBaseUnits, UINT); } catch { /* Protected balance is explicitly unavailable. */ }
+    try { const b = object(await this.read(`/api/wallet/balance?address=${address}&chainId=8453`)); balance = string(b.balanceBaseUnits, UINT); } catch { /* Protected balance is explicitly unavailable. */ }
     result.stats = { completedTasks: count(s.completedTasks), totalEarningsBaseUnits: string(s.totalEarnings, UINT),
       averageRating: typeof s.averageRating === 'number' ? s.averageRating : null, balanceBaseUnits: balance };
     return result;

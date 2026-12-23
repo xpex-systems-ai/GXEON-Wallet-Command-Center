@@ -6,8 +6,8 @@ export const taskId = `0x${'1'.repeat(64)}`;
 export const requester = `0x${'2'.repeat(40)}`;
 export const worker = `0x${'3'.repeat(40)}`;
 export const txHash = `0x${'4'.repeat(64)}`;
-export function taskFixture(updates: Partial<TaskmarketTask> = {}): TaskmarketTask {
-  return { id: taskId, requester, referenceCode: 'TSK-TEST', description: 'Validate the supplied JSON against the specified schema and deliver result.json.',
+export function taskFixture(updates: Partial<TaskmarketTask> = {}): TaskmarketTask & { chainId: 8453 } {
+  return { chainId: 8453, id: taskId, requester, referenceCode: 'TSK-TEST', description: 'Validate the supplied JSON against the specified schema and deliver result.json.',
     reward: '10000000', netReward: '9250000', escrowTxHash: txHash, createdAt: '2026-01-01T00:00:00Z', expiryTime: '2099-01-01T00:00:00Z',
     status: 'open', mode: 'bounty', tags: ['json'], claimedBy: null, stakeRequired: false, stakeBps: 0, platformFeeBps: 750,
     submissionCount: 0, pitchCount: 0, auctionBidCount: null, submissionWindowOpen: true, pitchDeadline: null, bidDeadline: null,

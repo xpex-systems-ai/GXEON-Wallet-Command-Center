@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "git": { "deploymentEnabled": { "feat/taskmarket-bridge-001-tempo": false } },
   "rewrites": [
     {
       "source": "/.well-known/x402",
